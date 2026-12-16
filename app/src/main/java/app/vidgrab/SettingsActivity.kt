@@ -25,11 +25,10 @@ class SettingsActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(16), dp(16), dp(24))
         }
-        col.addView(TextView(this).apply {
+        col.addView(TextView(this, null, 0, R.style.Title_Big).apply {
             text = "Settings"
-            textSize = 22f
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            setTextColor(getColor(R.color.text))
+            setPadding(dp(4), 0, 0, 0)
+            if (android.os.Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true
         })
 
         section(col, "Video quality", "Used when a stream offers several qualities.")
@@ -50,6 +49,12 @@ class SettingsActivity : Activity() {
         col.addView(switch("Save captions", "Saves the post's text and hashtags as a .txt file next to the video. You can also copy it from a saved video's options.", Prefs.saveCaption) { Prefs.saveCaption = it })
         col.addView(switch("Block ads", "Stops ads, pop-unders and trackers from loading on the page while VidGrab looks for the video. Pop-up windows and ad redirects are always blocked.", Prefs.blockAds) { Prefs.blockAds = it })
         col.addView(switch("Save subtitles", "When a stream has subtitles, save them as .srt files next to the video, so players pick them up.", Prefs.subtitles) { Prefs.subtitles = it })
+
+        section(col, "Private DNS", "Looks up sites over encrypted DNS in Browse and in the share panel, instead of the network's DNS. Downloads still use the phone's DNS. Android's own Private DNS setting, if you use it, covers the whole phone.")
+        val dnsButton = Button(this, null, 0, R.style.Btn_Plain)
+        dnsButton.text = "Private DNS: ${PrivateDns.label()}"
+        dnsButton.setOnClickListener { PrivateDns.choose(this) { dnsButton.text = "Private DNS: ${PrivateDns.label()}" } }
+        col.addView(dnsButton, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
 
         section(col, "When a site doesn't work", "Shows what VidGrab saw on the last page you opened: addresses without their access codes, no cookies or passwords. Copy it into a message when you report a problem.")
         col.addView(Button(this, null, 0, R.style.Btn_Plain).apply {
@@ -87,12 +92,10 @@ class SettingsActivity : Activity() {
     }
 
     private fun section(col: LinearLayout, title: String, hint: String?) {
-        col.addView(TextView(this).apply {
+        col.addView(TextView(this, null, 0, R.style.Title_Section).apply {
             text = title
-            textSize = 16f
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            setTextColor(getColor(R.color.text))
-            setPadding(0, dp(22), 0, dp(4))
+            setPadding(0, dp(24), 0, dp(4))
+            if (android.os.Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true
         })
         hint?.let { col.addView(note(it)) }
     }

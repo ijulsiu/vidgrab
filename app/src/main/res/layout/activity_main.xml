@@ -14,15 +14,26 @@
         android:paddingTop="12dp"
         android:paddingEnd="8dp">
 
-        <TextView
+        <!-- Wordmark: the record light, then the name. -->
+        <LinearLayout
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:accessibilityHeading="true"
-            android:fontFamily="sans-serif-medium"
-            android:text="VidGrab"
-            android:textColor="@color/text"
-            android:textSize="22sp" />
+            android:gravity="center_vertical">
+
+            <View
+                android:layout_width="12dp"
+                android:layout_height="12dp"
+                android:layout_marginEnd="8dp"
+                android:background="@drawable/rec_dot" />
+
+            <TextView
+                style="@style/Title.Big"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:accessibilityHeading="true"
+                android:text="VidGrab" />
+        </LinearLayout>
 
         <Button
             android:id="@+id/open_browser"
@@ -50,25 +61,26 @@
         <EditText
             android:id="@+id/url"
             android:layout_width="0dp"
-            android:layout_height="48dp"
+            android:layout_height="52dp"
             android:layout_weight="1"
             android:autofillHints=""
             android:background="@drawable/field"
             android:hint="Paste a link, or search"
             android:imeOptions="actionGo"
             android:inputType="textUri"
-            android:paddingStart="14dp"
+            android:paddingStart="16dp"
             android:paddingEnd="14dp"
             android:singleLine="true"
             android:textColor="@color/text"
             android:textColorHint="@color/text_dim"
-            android:textSize="15sp" />
+            android:textSize="16sp" />
 
         <Button
             android:id="@+id/find"
             style="@style/Btn.Plain"
             android:layout_width="wrap_content"
-            android:layout_height="48dp"
+            android:layout_height="52dp"
+            android:minWidth="84dp"
             android:layout_marginStart="8dp"
             android:text="Paste" />
     </LinearLayout>
@@ -79,18 +91,17 @@
         android:layout_height="wrap_content"
         android:gravity="center_vertical"
         android:paddingStart="20dp"
-        android:paddingTop="16dp"
+        android:paddingTop="20dp"
         android:paddingEnd="8dp">
 
         <TextView
+            android:id="@+id/saved_title"
+            style="@style/Title.Section"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:accessibilityHeading="true"
-            android:fontFamily="sans-serif-medium"
-            android:text="Saved"
-            android:textColor="@color/text"
-            android:textSize="16sp" />
+            android:text="Saved" />
 
         <Button
             android:id="@+id/clear"
@@ -105,20 +116,19 @@
         android:layout_height="0dp"
         android:layout_weight="1">
 
-        <GridView
+        <!-- Newest video wide across the top, then the rest two by two. -->
+        <ListView
             android:id="@+id/grid"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:clipToPadding="false"
-            android:horizontalSpacing="12dp"
-            android:numColumns="2"
+            android:divider="@null"
+            android:listSelector="@android:color/transparent"
             android:paddingStart="16dp"
-            android:paddingTop="8dp"
+            android:paddingTop="4dp"
             android:paddingEnd="16dp"
             android:paddingBottom="24dp"
-            android:scrollbarStyle="outsideOverlay"
-            android:stretchMode="columnWidth"
-            android:verticalSpacing="20dp" />
+            android:scrollbarStyle="outsideOverlay" />
 
         <LinearLayout
             android:id="@+id/empty"
@@ -131,12 +141,12 @@
             android:visibility="gone">
 
             <TextView
+                style="@style/Title"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:fontFamily="sans-serif-medium"
+                android:accessibilityHeading="true"
                 android:text="Nothing saved yet"
-                android:textColor="@color/text"
-                android:textSize="18sp" />
+                android:textSize="26sp" />
 
             <TextView
                 android:layout_width="wrap_content"
@@ -154,6 +164,14 @@
                 android:text="Videos are saved to Download/VidGrab."
                 android:textColor="@color/text_dim"
                 android:textSize="15sp" />
+
+            <Button
+                android:id="@+id/empty_browse"
+                style="@style/Btn.Plain"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="20dp"
+                android:text="Find a video in Browse" />
         </LinearLayout>
     </FrameLayout>
 </LinearLayout>

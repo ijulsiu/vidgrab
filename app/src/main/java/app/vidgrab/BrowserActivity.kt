@@ -1,14 +1,24 @@
 package app.vidgrab
 
+import android.animation.AnimatorInflater
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.Message
+import android.text.TextUtils
+import android.view.Gravity
+import android.view.Menu
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.inputmethod.EditorInfo
@@ -24,6 +34,7 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.PopupMenu
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
@@ -34,26 +45,43 @@ import org.json.JSONObject
 import java.net.URLEncoder
 
 /**
- * A plain browser with ad blocking. While you browse it notes the video addresses each page plays,
- * and Save hands them to the same panel a shared link opens.
+ * A plain browser with tabs, history, ad blocking and optional Private DNS. While you browse it notes the
+ * video addresses each page plays, and Save hands them to the same panel a shared link opens.
  */
 class BrowserActivity : Activity() {
 
     private lateinit var address: EditText
-    private lateinit var reload: Button
+    private lateinit var tabsButton: View
+    private lateinit var tabCount: TextView
+    private lateinit var more: Button
     private lateinit var line: ProgressBar
-    private lateinit var web: WebView
+    private lateinit var container: FrameLayout
     private lateinit var start: View
+    private lateinit var recent: LinearLayout
     private lateinit var saveBar: View
     private lateinit var save: Button
+    private lateinit var tabsPanel: View
+    private lateinit var tabsList: LinearLayout
     private lateinit var fullscreen: FrameLayout
 
     private val main = Handler(Looper.getMainLooper())
-    /** Video addresses seen on the current page, newest last, with the headers the player sent. */
-    private val found = LinkedHashMap<String, Map<String, String>>()
-    private var pageUrl = ""
-    private var loading = false
-    private var docStartScript = false
+
+    /** One open tab. Its web view is made the first time the tab shows a page. */
+    private inner class Tab(var url: String, var title: String) {
+        var web: WebView? = null
+        /** Video addresses seen on the current page, newest last, with the headers the player sent. */
+        val found = LinkedHashMap<String, Map<String, String>>()
+        var loading = false
+        var progress = 0
+        var docStartScript = false
+        /** Set while the tab's page hasn't been opened yet (restored, or opened behind). */
+        var pending: String? = null
+    }
+
+    private val tabs = ArrayList<Tab>()
+    private var current = 0
+    private val tab get() = tabs[current]
+    private var dnsReady = false
     private var customView: View? = null
     private var customCallback: WebChromeClient.CustomViewCallback? = null
 
@@ -61,87 +89,383 @@ class BrowserActivity : Activity() {
         super.onCreate(savedInstanceState)
         Prefs.init(this)
         DownloadStore.init(this)
+        HistoryStore.init(this)
         setContentView(R.layout.activity_browser)
         address = findViewById(R.id.address)
-        reload = findViewById(R.id.reload)
+        tabsButton = findViewById(R.id.tabs_button)
+        tabCount = findViewById(R.id.tab_count)
+        more = findViewById(R.id.more)
         line = findViewById(R.id.line)
-        web = findViewById(R.id.web)
+        container = findViewById(R.id.web_container)
         start = findViewById(R.id.start)
+        recent = findViewById(R.id.recent)
         saveBar = findViewById(R.id.save_bar)
         save = findViewById(R.id.save)
+        tabsPanel = findViewById(R.id.tabs_panel)
+        tabsList = findViewById(R.id.tabs_list)
         fullscreen = findViewById(R.id.fullscreen)
 
         address.setOnEditorActionListener { _, id, _ -> if (id == EditorInfo.IME_ACTION_GO) { go(address.text.toString()); true } else false }
-        address.setOnFocusChangeListener { _, has -> if (!has) showAddress() else if (pageUrl.isNotEmpty()) address.setText(pageUrl) }
-        reload.setOnClickListener { if (loading) web.stopLoading() else web.reload() }
+        address.setOnFocusChangeListener { _, has -> if (!has) showAddress() else if (tab.url.isNotEmpty()) address.setText(tab.url) }
+        tabsButton.setOnClickListener { showTabs(true) }
+        more.setOnClickListener { showMenu() }
         save.setOnClickListener { handOff() }
+        findViewById<Button>(R.id.new_tab).setOnClickListener { showTabs(false); newTab(null) }
+        findViewById<Button>(R.id.tabs_done).setOnClickListener { showTabs(false) }
+        findViewById<View>(R.id.recent_all).setOnClickListener { openHistory() }
         addShortcuts()
-        setupWebView()
+        CookieManager.getInstance().setAcceptCookie(true)
 
+        restoreTabs()
         val first = intent.getStringExtra(EXTRA_URL)
-        if (first != null) go(first) else address.requestFocus()
+        // Opened with a link or a search: give it its own tab, unless the front tab is still blank.
+        if (first != null && (tab.url.isNotEmpty() || tab.pending != null)) { tabs += Tab("", ""); current = tabs.lastIndex }
+        showTab()
+        // Pages wait until Private DNS (if on) is in effect, so none slips out over the network's DNS.
+        PrivateDns.apply(this) {
+            if (isDestroyed) return@apply
+            dnsReady = true
+            if (first != null) go(first) else { loadPending(tab); if (tab.url.isEmpty()) address.requestFocus() }
+        }
     }
 
-    override fun onPause() { web.onPause(); super.onPause() }
-    override fun onResume() { super.onResume(); web.onResume() }
+    override fun onPause() {
+        tabs.forEach { it.web?.onPause() }
+        saveTabs()
+        super.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        tab.web?.onResume()
+        if (start.visibility == View.VISIBLE) fillRecent()
+    }
 
     override fun onDestroy() {
         main.removeCallbacksAndMessages(null)
-        web.destroy()
+        tabs.forEach { it.web?.destroy() }
         super.onDestroy()
     }
 
     @Deprecated("Back moves through the pages first, like any browser.")
     override fun onBackPressed() {
+        val web = tab.web
         when {
             customView != null -> exitFullscreen()
-            web.visibility == View.VISIBLE && web.canGoBack() -> web.goBack()
+            tabsPanel.visibility == View.VISIBLE -> showTabs(false)
+            web != null && container.visibility == View.VISIBLE && web.canGoBack() -> web.goBack()
             else -> @Suppress("DEPRECATION") super.onBackPressed()
         }
     }
 
-    /* ----------------------------- address -------------------------------- */
+    @Deprecated("Plain Activity result handling.")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION") super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_HISTORY && resultCode == RESULT_OK) data?.getStringExtra(HistoryActivity.EXTRA_URL)?.let { go(it) }
+    }
+
+    private fun openHistory() {
+        @Suppress("DEPRECATION") startActivityForResult(Intent(this, HistoryActivity::class.java), REQ_HISTORY)
+    }
+
+    /* ------------------------------- tabs ---------------------------------- */
+
+    private fun restoreTabs() {
+        val o = runCatching { JSONObject(Prefs.tabs) }.getOrNull()
+        val arr = o?.optJSONArray("tabs")
+        if (arr != null) for (i in 0 until arr.length()) {
+            val t = arr.optJSONObject(i) ?: continue
+            val u = t.optString("u")
+            tabs += Tab("", t.optString("t")).apply { if (u.startsWith("http")) { url = u; pending = u } }
+        }
+        if (tabs.isEmpty()) tabs += Tab("", "")
+        current = (o?.optInt("cur") ?: 0).coerceIn(0, tabs.lastIndex)
+    }
+
+    private fun saveTabs() {
+        val arr = JSONArray()
+        tabs.forEach { arr.put(JSONObject().put("u", it.url).put("t", it.title)) }
+        Prefs.tabs = JSONObject().put("cur", current).put("tabs", arr).toString()
+    }
+
+    /** A new tab in front: blank, or opening [url]. */
+    private fun newTab(url: String?) {
+        tab.web?.onPause()
+        tabs += Tab("", "")
+        current = tabs.lastIndex
+        showTab()
+        if (url != null) go(url) else address.requestFocus()
+    }
+
+    /** "Open in new tab" from a link: opens behind and loads when you switch to it. */
+    private fun openBehind(url: String) {
+        tabs += Tab(url, Uri.parse(url).host?.removePrefix("www.").orEmpty()).apply { pending = url }
+        updateTabCount()
+        toast("Opened in a new tab")
+    }
+
+    private fun switchTo(i: Int) {
+        if (i == current) return
+        tab.web?.onPause()
+        current = i
+        showTab()
+        loadPending(tab)
+        tab.web?.onResume()
+    }
+
+    private fun closeTab(i: Int) {
+        val t = tabs.removeAt(i)
+        t.web?.let { container.removeView(it); it.destroy() }
+        if (tabs.isEmpty()) tabs += Tab("", "")
+        if (current > i || current > tabs.lastIndex) current--
+        current = current.coerceIn(0, tabs.lastIndex)
+        showTab()
+        loadPending(tab)
+        saveTabs()
+    }
+
+    /** Puts the front tab's page (or the start page) on screen and the address, bars and counts in step. */
+    private fun showTab() {
+        val t = tab
+        for (k in 0 until container.childCount) {
+            val v = container.getChildAt(k)
+            v.visibility = if (v === t.web) View.VISIBLE else View.GONE
+        }
+        val blank = t.web == null && t.pending == null
+        container.visibility = if (blank) View.GONE else View.VISIBLE
+        start.visibility = if (blank) View.VISIBLE else View.GONE
+        if (blank) fillRecent()
+        if (!address.hasFocus()) showAddress()
+        setLoading(t.loading)
+        line.progress = t.progress
+        updateTabCount()
+        updateSaveBar()
+    }
+
+    private fun loadPending(t: Tab) {
+        val u = t.pending ?: return
+        if (!dnsReady) return
+        t.pending = null
+        webFor(t).loadUrl(u)
+    }
+
+    private fun updateTabCount() {
+        val n = tabs.size
+        tabCount.text = if (n > 99) "99+" else n.toString()
+        tabsButton.contentDescription = if (n == 1) "Tabs, 1 open" else "Tabs, $n open"
+    }
+
+    private fun showTabs(show: Boolean) {
+        if (show) {
+            fillTabs()
+            tabsPanel.visibility = View.VISIBLE
+            tabsPanel.alpha = 0f
+            tabsPanel.animate().alpha(1f).setDuration(150).start()
+            tabsList.getChildAt(current)?.requestFocus()
+        } else {
+            tabsPanel.visibility = View.GONE
+        }
+    }
+
+    private fun fillTabs() {
+        tabsList.removeAllViews()
+        findViewById<TextView>(R.id.tabs_title).text = if (tabs.size == 1) "1 tab" else "${tabs.size} tabs"
+        tabs.forEachIndexed { i, t ->
+            val host = Uri.parse(t.url).host?.removePrefix("www.").orEmpty()
+            val title = t.web?.title?.takeIf { it.isNotBlank() && !it.startsWith("http") } ?: t.title.ifBlank { host.ifBlank { "New tab" } }
+            val row = LinearLayout(this).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                minimumHeight = dp(64)
+                setPadding(dp(12), dp(8), dp(4), dp(8))
+                isClickable = true
+                isFocusable = true
+                isSelected = i == current
+                setBackgroundResource(R.drawable.tab_row)
+                contentDescription = if (i == current) "$title, current tab" else title
+                setOnClickListener { showTabs(false); switchTo(i) }
+            }
+            row.addView(monogram(host.ifBlank { "+" }), LinearLayout.LayoutParams(dp(40), dp(40)))
+            row.addView(twoLines(title, listOf(host.ifBlank { "Start page" }, if (i == current) "Current" else "").filter { it.isNotEmpty() }.joinToString(" · ")),
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            row.addView(Button(this, null, 0, R.style.Btn_Text).apply {
+                text = "✕"
+                textSize = 16f
+                contentDescription = "Close $title"
+                setOnClickListener { closeTab(i); fillTabs() }
+            }, LinearLayout.LayoutParams(dp(48), dp(48)))
+            tabsList.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                setMargins(dp(16), dp(4), dp(16), dp(4))
+            })
+        }
+    }
+
+    /* ------------------------------- menu ---------------------------------- */
+
+    private fun showMenu() {
+        val page = tab.url.isNotEmpty()
+        val m = PopupMenu(this, more)
+        m.menu.add(Menu.NONE, 1, 1, "New tab")
+        if (page) {
+            m.menu.add(Menu.NONE, 2, 2, if (tab.loading) "Stop loading" else "Reload")
+            m.menu.add(Menu.NONE, 3, 3, "Copy link")
+            m.menu.add(Menu.NONE, 4, 4, "Share link")
+        }
+        m.menu.add(Menu.NONE, 5, 5, "History")
+        m.menu.add(Menu.NONE, 6, 6, "Private DNS: ${PrivateDns.label()}")
+        m.setOnMenuItemClickListener { item ->
+            when (item.itemId) {
+                1 -> newTab(null)
+                2 -> tab.web?.let { if (tab.loading) it.stopLoading() else it.reload() }
+                3 -> copy(tab.url)
+                4 -> startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, tab.url), "Share link"))
+                5 -> openHistory()
+                6 -> PrivateDns.choose(this) {
+                    toast("Private DNS: ${PrivateDns.label()}")
+                    tab.web?.reload()
+                }
+            }
+            true
+        }
+        m.show()
+    }
+
+    private fun copy(url: String) {
+        getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Link", url))
+        toast("Link copied")
+    }
+
+    /** Long-pressing a link: open it in a new tab or copy it. */
+    private fun linkMenu(url: String) {
+        AlertDialog.Builder(this)
+            .setTitle(url)
+            .setItems(arrayOf("Open in new tab", "Copy link")) { _, i -> if (i == 0) openBehind(url) else copy(url) }
+            .show()
+    }
+
+    /* ----------------------------- start page ------------------------------ */
 
     private fun addShortcuts() {
         val list = findViewById<LinearLayout>(R.id.shortcuts)
         SHORTCUTS.chunked(2).forEach { pair ->
             val row = LinearLayout(this)
             pair.forEach { (name, url) ->
-                row.addView(Button(this, null, 0, R.style.Btn_Plain).apply {
-                    text = name
-                    contentDescription = "Open $name"
-                    setOnClickListener { go(url) }
-                    layoutParams = LinearLayout.LayoutParams(0, dp(52), 1f).apply { setMargins(0, dp(4), dp(8), dp(4)) }
-                })
+                val host = Uri.parse(url).host!!.removePrefix("www.").removePrefix("m.")
+                row.addView(siteTile(name, host) { go(url) }, LinearLayout.LayoutParams(0, dp(64), 1f).apply { setMargins(0, dp(4), dp(8), dp(4)) })
             }
             if (pair.size == 1) row.addView(View(this), LinearLayout.LayoutParams(0, 0, 1f))
             list.addView(row)
         }
     }
 
-    /** A web address opens as is; anything else is searched for. */
+    /** A site button: monogram, name, and the address it opens. */
+    private fun siteTile(name: String, host: String, onTap: () -> Unit): View {
+        val tile = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), 0, dp(10), 0)
+            isClickable = true
+            isFocusable = true
+            setBackgroundResource(R.drawable.btn_plain)
+            contentDescription = "Open $name"
+            stateListAnimator = AnimatorInflater.loadStateListAnimator(context, R.animator.press)
+            setOnClickListener { onTap() }
+        }
+        tile.addView(monogram(name), LinearLayout.LayoutParams(dp(36), dp(36)))
+        tile.addView(twoLines(name, host, medium = true), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        return tile
+    }
+
+    /** A site's first letter in a box: tells sites apart at a glance without fetching their icons. */
+    private fun monogram(of: String) = TextView(this).apply {
+        text = Ui.monogram(of)
+        gravity = Gravity.CENTER
+        textSize = 17f
+        typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+        setTextColor(getColor(R.color.text))
+        setBackgroundResource(R.drawable.monogram)
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+
+    private fun twoLines(top: String, bottom: String, medium: Boolean = false) = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(12), 0, dp(8), 0)
+        addView(TextView(context).apply {
+            text = top
+            textSize = 15f
+            if (medium) typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setTextColor(getColor(R.color.text))
+        })
+        addView(TextView(context).apply {
+            text = bottom
+            textSize = 12f
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setTextColor(getColor(R.color.text_dim))
+        })
+    }
+
+    /** The start page's "Recent" list: the last few different pages from history. */
+    private fun fillRecent() {
+        recent.removeAllViews()
+        val seen = HashSet<String>()
+        val visits = HistoryStore.search("").filter { seen.add(it.url) }.take(5)
+        val vis = if (visits.isEmpty()) View.GONE else View.VISIBLE
+        findViewById<View>(R.id.recent_header).visibility = vis
+        visits.forEach { v ->
+            val host = Uri.parse(v.url).host?.removePrefix("www.") ?: v.url
+            val row = LinearLayout(this).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                minimumHeight = dp(56)
+                setPadding(0, dp(6), dp(4), dp(6))
+                isClickable = true
+                isFocusable = true
+                setBackgroundResource(R.drawable.btn_text)
+                contentDescription = "${v.title.ifBlank { host }}, $host"
+                setOnClickListener { go(v.url) }
+            }
+            row.addView(monogram(host), LinearLayout.LayoutParams(dp(36), dp(36)))
+            row.addView(twoLines(v.title.ifBlank { host }, host), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            recent.addView(row)
+        }
+    }
+
+    /* ----------------------------- address -------------------------------- */
+
+    /** A web address opens as is; anything else is searched for. Opens in the front tab. */
     private fun go(input: String) {
         val url = addressFor(input) ?: return
-        start.visibility = View.GONE
-        web.visibility = View.VISIBLE
-        reload.visibility = View.VISIBLE
+        val t = tab
+        t.url = url
+        t.pending = url
         getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(address.windowToken, 0)
         address.clearFocus()
-        web.loadUrl(url)
+        loadPending(t)
+        showTab()
     }
 
     /** Shows just the site while browsing; the full address while editing. */
     private fun showAddress() {
-        if (pageUrl.isEmpty()) return
-        val host = Uri.parse(pageUrl).host?.removePrefix("www.") ?: pageUrl
-        address.setText(host)
-        address.contentDescription = "Address: $pageUrl"
+        val url = tab.url
+        if (url.isEmpty()) { address.text = null; address.contentDescription = null; return }
+        address.setText(Uri.parse(url).host?.removePrefix("www.") ?: url)
+        address.contentDescription = "Address: $url"
     }
 
     /* ---------------------------- web view -------------------------------- */
 
+    private fun webFor(t: Tab): WebView {
+        t.web?.let { return it }
+        val web = WebView(this)
+        t.web = web
+        setupWebView(t, web)
+        web.visibility = if (t === tab) View.VISIBLE else View.GONE
+        container.addView(web, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        return web
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
-    private fun setupWebView() {
+    private fun setupWebView(t: Tab, web: WebView) {
         val s = web.settings
         s.javaScriptEnabled = true
         s.domStorageEnabled = true
@@ -154,13 +478,33 @@ class BrowserActivity : Activity() {
         s.javaScriptCanOpenWindowsAutomatically = false
         // Same identity as the share panel, so sites see one browser and logins carry over.
         s.userAgentString = s.userAgentString.replace("; wv", "").replace(Regex("""Version/\S+ """), "")
-        CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
 
-        web.addJavascriptInterface(Bridge(), "VidGrab")
+        web.addJavascriptInterface(Bridge(t), "VidGrab")
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             WebViewCompat.addDocumentStartJavaScript(web, FindActivity.SNIFF_JS, setOf("*"))
-            docStartScript = true
+            t.docStartScript = true
+        }
+
+        web.setOnLongClickListener {
+            val hit = web.hitTestResult
+            when (hit.type) {
+                WebView.HitTestResult.SRC_ANCHOR_TYPE -> {
+                    val link = hit.extra?.takeIf { it.startsWith("http") }
+                    link?.let { linkMenu(it) }
+                    link != null
+                }
+                WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE -> {
+                    // An image inside a link: ask the page for the link's own address.
+                    val msg = Handler(Looper.getMainLooper()) { m: Message ->
+                        m.data.getString("url")?.takeIf { it.startsWith("http") }?.let { linkMenu(it) }
+                        true
+                    }.obtainMessage()
+                    web.requestFocusNodeHref(msg)
+                    true
+                }
+                else -> false
+            }
         }
 
         web.webViewClient = object : WebViewClient() {
@@ -177,32 +521,42 @@ class BrowserActivity : Activity() {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                 if (Prefs.blockAds && AdBlock.isAd(request.url.host)) return AdBlock.empty()
                 val url = request.url.toString()
-                if (MediaUtil.looksLikeMediaRequest(url, request.requestHeaders)) onMedia(url, request.requestHeaders)
+                if (MediaUtil.looksLikeMediaRequest(url, request.requestHeaders)) onMedia(t, url, request.requestHeaders)
                 return null
             }
 
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
-                setLoading(true)
+                t.loading = true
+                if (t === tab) setLoading(true)
             }
 
             override fun onPageFinished(view: WebView, url: String) {
-                setLoading(false)
-                if (!docStartScript) view.evaluateJavascript(FindActivity.SNIFF_JS, null)
+                t.loading = false
+                if (t === tab) setLoading(false)
+                if (!t.docStartScript) view.evaluateJavascript(FindActivity.SNIFF_JS, null)
             }
 
             override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
                 // A new address (also in apps like TikTok that change it without reloading): a new page's videos.
-                if (url != pageUrl) {
-                    pageUrl = url
-                    synchronized(found) { found.clear() }
-                    updateSaveBar()
+                if (url != t.url) {
+                    t.url = url
+                    synchronized(t.found) { t.found.clear() }
+                    if (t === tab) updateSaveBar()
                 }
-                if (!address.hasFocus()) showAddress()
+                HistoryStore.add(url, view.title?.takeIf { !it.startsWith("http") }.orEmpty())
+                if (t === tab && !address.hasFocus()) showAddress()
             }
         }
         web.webChromeClient = object : WebChromeClient() {
             override fun onProgressChanged(view: WebView, newProgress: Int) {
-                line.setProgress(newProgress, true)
+                t.progress = newProgress
+                if (t === tab) line.setProgress(newProgress, true)
+            }
+
+            override fun onReceivedTitle(view: WebView, title: String?) {
+                if (title.isNullOrBlank()) return
+                t.title = title
+                view.url?.let { HistoryStore.setTitle(it, title) }
             }
 
             override fun onShowCustomView(view: View, callback: CustomViewCallback) {
@@ -212,6 +566,7 @@ class BrowserActivity : Activity() {
                 fullscreen.addView(view, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
                 fullscreen.visibility = View.VISIBLE
                 setSystemBars(false)
+                updateSaveBar()
             }
 
             override fun onHideCustomView() = exitFullscreen()
@@ -219,7 +574,7 @@ class BrowserActivity : Activity() {
         // A link straight to a video file: offer it in the panel. Other files go to an app that opens them.
         web.setDownloadListener { url, _, _, mime, _ ->
             if (mime.startsWith("video/") || mime.startsWith("audio/") || MediaUtil.looksLikeMedia(url)) {
-                onMedia(url, mapOf("Referer" to pageUrl))
+                onMedia(t, url, mapOf("Referer" to t.url))
                 handOff(onlyUrl = MediaUtil.wholeFileUrl(url))
             } else {
                 runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
@@ -228,35 +583,44 @@ class BrowserActivity : Activity() {
         }
     }
 
-    private inner class Bridge {
+    private inner class Bridge(private val t: Tab) {
         @JavascriptInterface
         fun found(url: String?, frameUrl: String?) {
             if (url == null || !(url.startsWith("http://") || url.startsWith("https://"))) return
             if (MediaUtil.isSegment(url)) return
-            onMedia(url, frameUrl?.takeIf { it.startsWith("http") }?.let { mapOf("Referer" to it) } ?: emptyMap())
+            onMedia(t, url, frameUrl?.takeIf { it.startsWith("http") }?.let { mapOf("Referer" to it) } ?: emptyMap())
         }
     }
 
-    private fun onMedia(raw: String, headers: Map<String, String>?) {
-        val host = Uri.parse(pageUrl).host?.lowercase() ?: return
+    private fun onMedia(t: Tab, raw: String, headers: Map<String, String>?) {
+        val host = Uri.parse(t.url).host?.lowercase() ?: return
         if (MediaUtil.isYouTube(host)) return // not supported: see the share panel's message
         val url = MediaUtil.wholeFileUrl(raw)
         val keep = HashMap<String, String>()
         headers?.forEach { (k, v) ->
             if (k.equals("Referer", true) || k.equals("Origin", true) || k.equals("User-Agent", true)) keep[k] = v
         }
-        val added = synchronized(found) { if (found.containsKey(url)) false else { found[url] = keep; true } }
-        if (added) main.post { updateSaveBar() }
+        val added = synchronized(t.found) { if (t.found.containsKey(url)) false else { t.found[url] = keep; true } }
+        if (added) main.post { if (t === tab) updateSaveBar() }
     }
 
+    /** The Save bar slides up when the page plays a video, so the new action gets noticed without a pop-up. */
     private fun updateSaveBar() {
-        val any = synchronized(found) { found.isNotEmpty() }
-        saveBar.visibility = if (any && customView == null) View.VISIBLE else View.GONE
+        val any = synchronized(tab.found) { tab.found.isNotEmpty() }
+        val show = any && customView == null && container.visibility == View.VISIBLE
+        if (show == (saveBar.visibility == View.VISIBLE)) return
+        saveBar.animate().cancel()
+        saveBar.translationY = 0f
+        if (show) {
+            saveBar.visibility = View.VISIBLE
+            saveBar.translationY = dp(72).toFloat()
+            saveBar.animate().translationY(0f).setDuration(200).start()
+        } else {
+            saveBar.visibility = View.GONE
+        }
     }
 
     private fun setLoading(on: Boolean) {
-        loading = on
-        reload.text = if (on) "Stop" else "Reload"
         line.visibility = if (on) View.VISIBLE else View.INVISIBLE
     }
 
@@ -267,7 +631,9 @@ class BrowserActivity : Activity() {
      * address, only that one is passed, so a feed's other videos don't get mixed in.
      */
     private fun handOff(onlyUrl: String? = null) {
-        val page = pageUrl
+        val t = tab
+        val web = t.web ?: return
+        val page = t.url
         val title = web.title.orEmpty()
         web.evaluateJavascript(ON_SCREEN_JS) { srcJson ->
             val src = onlyUrl ?: runCatching { JSONArray("[$srcJson]").optString(0) }.getOrNull()
@@ -276,7 +642,7 @@ class BrowserActivity : Activity() {
                 val caption = runCatching { JSONArray("[$capJson]").optString(0) }.getOrNull().orEmpty()
                 web.evaluateJavascript(FindActivity.POSTER_JS) { posterJson ->
                     val poster = runCatching { JSONArray("[$posterJson]").optString(0) }.getOrNull().orEmpty()
-                    val all = synchronized(found) { found.toList() }
+                    val all = synchronized(t.found) { t.found.toList() }
                     val pick = when {
                         src == null -> all
                         else -> all.filter { it.first == src }.ifEmpty { listOf(src to mapOf("Referer" to page)) }
@@ -325,6 +691,7 @@ class BrowserActivity : Activity() {
 
     companion object {
         const val EXTRA_URL = "app.vidgrab.BROWSE_URL"
+        private const val REQ_HISTORY = 7
         private const val SEARCH = "https://duckduckgo.com/?q="
 
         /** What the address box opens: a web address as typed (https added), anything else as a search. */

@@ -23,7 +23,9 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.BaseAdapter
 import android.widget.Button
 import android.widget.EditText
-import android.widget.GridView
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ListView
 import android.widget.ImageView
 import android.widget.ProgressBar
 import android.widget.ScrollView
@@ -36,7 +38,7 @@ class MainActivity : Activity() {
 
     private lateinit var url: EditText
     private lateinit var find: Button
-    private lateinit var grid: GridView
+    private lateinit var grid: ListView
     private lateinit var empty: View
     private lateinit var clear: Button
     private val adapter = SavedAdapter()
@@ -55,8 +57,10 @@ class MainActivity : Activity() {
         empty = findViewById(R.id.empty)
         clear = findViewById(R.id.clear)
         grid.adapter = adapter
+        grid.itemsCanFocus = true // each row holds tiles that take focus themselves
 
         findViewById<Button>(R.id.open_browser).setOnClickListener { startActivity(Intent(this, BrowserActivity::class.java)) }
+        findViewById<Button>(R.id.empty_browse).setOnClickListener { startActivity(Intent(this, BrowserActivity::class.java)) }
         findViewById<Button>(R.id.open_settings).setOnClickListener { startActivity(Intent(this, SettingsActivity::class.java)) }
         find.setOnClickListener { if (url.text.isBlank()) paste() else open(url.text.toString()) }
         url.setOnEditorActionListener { _, id, _ -> if (id == EditorInfo.IME_ACTION_GO) { open(url.text.toString()); true } else false }
@@ -101,6 +105,11 @@ class MainActivity : Activity() {
         empty.visibility = if (none) View.VISIBLE else View.GONE
         grid.visibility = if (none) View.GONE else View.VISIBLE
         findViewById<View>(R.id.list_header).visibility = if (none) View.GONE else View.VISIBLE
+        // "Saved 12": the count dimmer than the word.
+        val n = adapter.items.size.toString()
+        findViewById<TextView>(R.id.saved_title).text = android.text.SpannableString("Saved  $n").apply {
+            setSpan(android.text.style.ForegroundColorSpan(getColor(R.color.text_dim)), length - n.length, length, 0)
+        }
         clear.visibility = if (adapter.items.any { !it.active }) View.VISIBLE else View.GONE
     }
 
@@ -217,9 +226,10 @@ class MainActivity : Activity() {
     /* -------------------------------- grid --------------------------------- */
 
     private class Holder(v: View) {
-        val frame: View = v.findViewById(R.id.frame)
+        val frame: RatioFrame = v.findViewById(R.id.frame)
         val thumb: ImageView = v.findViewById(R.id.thumb)
         val kind: TextView = v.findViewById(R.id.kind)
+        val site: TextView = v.findViewById(R.id.site)
         val duration: TextView = v.findViewById(R.id.duration)
         val line: ProgressBar = v.findViewById(R.id.line)
         val name: TextView = v.findViewById(R.id.name)
@@ -228,35 +238,67 @@ class MainActivity : Activity() {
         var id = 0L
     }
 
+    /**
+     * Rows: the newest video alone and wide (16:9, the likeliest one to open or share next), then two
+     * per row at 4:5. One break in an otherwise even grid.
+     */
     private inner class SavedAdapter : BaseAdapter() {
         var items: List<DownloadStore.Entry> = emptyList()
-        override fun getCount() = items.size
-        override fun getItem(position: Int) = items[position]
-        override fun getItemId(position: Int) = items[position].id
-        override fun hasStableIds() = true
+        override fun getCount() = if (items.isEmpty()) 0 else 1 + items.size / 2 // the rest, two per row, rounded up
+        override fun getItem(position: Int) = position
+        override fun getItemId(position: Int) = if (position == 0) items[0].id else items[2 * position - 1].id
+        override fun hasStableIds() = false
+        override fun getViewTypeCount() = 2
+        override fun getItemViewType(position: Int) = if (position == 0) 0 else 1
+        override fun isEnabled(position: Int) = false // the tiles take their own taps
 
         override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
-            val v = convertView ?: LayoutInflater.from(parent.context).inflate(R.layout.item_saved, parent, false).also { it.tag = Holder(it) }
-            bind(v.tag as Holder, items[position])
-            return v
+            if (position == 0) {
+                // Wrapped so the spacing sits outside the tile, not inside its picture.
+                val box = convertView as? FrameLayout ?: FrameLayout(parent.context).apply {
+                    setPadding(0, dp(4), 0, dp(12))
+                    addView(tile(this).also { (it.tag as Holder).frame.ratio = 9f / 16f })
+                }
+                val v = box.getChildAt(0)
+                bind(v.tag as Holder, items[0], wide = true)
+                return box
+            }
+            val row = (convertView as? LinearLayout) ?: LinearLayout(parent.context).apply {
+                setPadding(0, 0, 0, dp(12))
+                addView(tile(this), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) })
+                addView(tile(this), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(6) })
+            }
+            for (k in 0..1) {
+                val cell = row.getChildAt(k)
+                val i = 2 * position - 1 + k
+                if (i < items.size) { cell.visibility = View.VISIBLE; bind(cell.tag as Holder, items[i], wide = false) }
+                else { cell.visibility = View.INVISIBLE; (cell.tag as Holder).id = 0 }
+            }
+            return row
         }
+
+        private fun tile(parent: ViewGroup): View =
+            LayoutInflater.from(parent.context).inflate(R.layout.item_tile, parent, false).also { it.tag = Holder(it) }
     }
 
-    private fun bind(h: Holder, e: DownloadStore.Entry) {
+    private fun bind(h: Holder, e: DownloadStore.Entry, wide: Boolean) {
         val same = h.id == e.id
         h.id = e.id
         val title = e.savedName ?: e.spec.title
         h.name.text = title
+        h.name.textSize = if (wide) 20f else 16f
         val site = Ui.siteName(e.spec.pageUrl)
+        h.site.text = site
+        h.site.visibility = if (site.isEmpty()) View.GONE else View.VISIBLE
         h.meta.text = when (e.status) {
-            DownloadStore.DONE -> listOf(site, DateUtils.getRelativeTimeSpanString(e.created).toString()).filter { it.isNotEmpty() }.joinToString(" · ")
+            DownloadStore.DONE -> DateUtils.getRelativeTimeSpanString(e.created).toString()
             DownloadStore.FAILED -> "Didn't finish. Tap to try again."
             DownloadStore.CANCELLED -> "Cancelled"
             DownloadStore.QUEUED -> "Waiting to start"
             else -> e.detail.ifEmpty { "Starting" }
         }
         h.frame.contentDescription = when {
-            e.status == DownloadStore.DONE -> "Play $title"
+            e.status == DownloadStore.DONE -> listOf("Play $title", site, h.meta.text).filter { it.isNotEmpty() }.joinToString(", ")
             else -> "$title, ${h.meta.text}"
         }
         h.more.contentDescription = "Options for $title"

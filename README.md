@@ -25,6 +25,17 @@ that play plain MP4 or HLS video in the browser.
 - **Settings** has the default quality, Wi-Fi only, captions, subtitles, file names, and **Show debug info** for
   reporting a site that doesn't work (no cookies or passwords in it).
 
+## What's in 3.4
+- **Tabs** in Browse: the box with a number next to the address opens your tabs. Long-press a link for
+  **Open in new tab** or **Copy link**. Tabs stay open between visits.
+- **History**: the ⋮ menu's **History** lists pages you opened in Browse by day, with search and per-page removal.
+  The start page shows your last few pages. History stays on your phone.
+- **Private DNS** (Settings, or Browse's ⋮ menu): Browse and the share panel look up sites over encrypted DNS
+  (DNS-over-HTTPS) with Cloudflare, Google, Quad9, AdGuard or your own address, instead of your network's DNS.
+  HTTPS pages stay encrypted end to end; downloads still use the phone's normal DNS. Needs an up-to-date Android System WebView.
+- New look: the newest video is shown large, titles sit on the video frame, bolder headings, and a red record
+  light marks VidGrab and anything you can save.
+
 ## What's in 3.2
 - **Pornhub**: its regional domains and video servers count as one site, titles drop "- Pornhub.com",
   and its site description isn't saved as a caption. The site may ask you to confirm your age, or be blocked

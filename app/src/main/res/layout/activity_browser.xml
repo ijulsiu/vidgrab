@@ -39,13 +39,40 @@
                 android:textColorHint="@color/text_dim"
                 android:textSize="15sp" />
 
+            <!-- Tab count in a small outlined box: the usual sign for "open tabs". -->
+            <FrameLayout
+                android:id="@+id/tabs_button"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:layout_marginStart="4dp"
+                android:background="@drawable/btn_text"
+                android:clickable="true"
+                android:focusable="true">
+
+                <TextView
+                    android:id="@+id/tab_count"
+                    android:layout_width="24dp"
+                    android:layout_height="24dp"
+                    android:layout_gravity="center"
+                    android:background="@drawable/tab_count"
+                    android:fontFamily="sans-serif-medium"
+                    android:gravity="center"
+                    android:importantForAccessibility="no"
+                    android:textColor="@color/text"
+                    android:textSize="12sp"
+                    tools:text="2" />
+            </FrameLayout>
+
             <Button
-                android:id="@+id/reload"
+                android:id="@+id/more"
                 style="@style/Btn.Text"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Reload"
-                android:visibility="gone" />
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:contentDescription="More options"
+                android:paddingStart="0dp"
+                android:paddingEnd="0dp"
+                android:text="⋮"
+                android:textSize="20sp" />
         </LinearLayout>
 
         <!-- The red line again: here it fills while the page loads. -->
@@ -63,8 +90,9 @@
             android:layout_height="0dp"
             android:layout_weight="1">
 
-            <WebView
-                android:id="@+id/web"
+            <!-- One web view per tab; only the front one is shown. -->
+            <FrameLayout
+                android:id="@+id/web_container"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:visibility="gone" />
@@ -79,27 +107,64 @@
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
                     android:paddingStart="20dp"
-                    android:paddingTop="16dp"
-                    android:paddingEnd="20dp"
+                    android:paddingTop="20dp"
+                    android:paddingEnd="12dp"
                     android:paddingBottom="24dp">
+
+                    <TextView
+                        style="@style/Title.Big"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:accessibilityHeading="true"
+                        android:text="Browse" />
 
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:layout_marginEnd="8dp"
                         android:lineSpacingMultiplier="1.15"
-                        android:text="Browse as usual. When a page plays a video, a Save bar appears at the bottom."
+                        android:text="When a page plays a video, a Save bar slides up at the bottom."
                         android:textColor="@color/text_dim"
                         android:textSize="15sp" />
 
+                    <LinearLayout
+                        android:id="@+id/recent_header"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="20dp"
+                        android:gravity="center_vertical"
+                        android:visibility="gone">
+
+                        <TextView
+                            style="@style/Title.Section"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:accessibilityHeading="true"
+                            android:text="Recent" />
+
+                        <Button
+                            android:id="@+id/recent_all"
+                            style="@style/Btn.Text"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="All history" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:id="@+id/recent"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical" />
+
                     <TextView
+                        style="@style/Title.Section"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="24dp"
                         android:accessibilityHeading="true"
-                        android:fontFamily="sans-serif-medium"
-                        android:text="Open a site"
-                        android:textColor="@color/text"
-                        android:textSize="16sp" />
+                        android:text="Open a site" />
 
                     <LinearLayout
                         android:id="@+id/shortcuts"
@@ -123,6 +188,12 @@
             android:paddingBottom="10dp"
             android:visibility="gone">
 
+            <View
+                android:layout_width="10dp"
+                android:layout_height="10dp"
+                android:layout_marginEnd="10dp"
+                android:background="@drawable/rec_dot" />
+
             <TextView
                 android:id="@+id/save_text"
                 android:layout_width="0dp"
@@ -141,6 +212,65 @@
                 android:minWidth="112dp"
                 android:text="Save" />
         </LinearLayout>
+    </LinearLayout>
+
+    <!-- Open tabs. -->
+    <LinearLayout
+        android:id="@+id/tabs_panel"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@color/bg"
+        android:clickable="true"
+        android:fitsSystemWindows="true"
+        android:focusable="false"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:paddingStart="20dp"
+            android:paddingTop="12dp"
+            android:paddingEnd="8dp">
+
+            <TextView
+                android:id="@+id/tabs_title"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:accessibilityHeading="true"
+                style="@style/Title.Big"
+                tools:text="3 tabs" />
+
+            <Button
+                android:id="@+id/new_tab"
+                style="@style/Btn.Plain"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="New tab" />
+
+            <Button
+                android:id="@+id/tabs_done"
+                style="@style/Btn.Text"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Done" />
+        </LinearLayout>
+
+        <ScrollView
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1">
+
+            <LinearLayout
+                android:id="@+id/tabs_list"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:paddingTop="8dp"
+                android:paddingBottom="24dp" />
+        </ScrollView>
     </LinearLayout>
 
     <!-- Full-screen video from the page's own player. -->

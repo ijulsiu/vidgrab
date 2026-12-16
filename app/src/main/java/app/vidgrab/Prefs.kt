@@ -43,6 +43,20 @@ object Prefs {
         get() = sp.getBoolean("block_ads", true)
         set(v) = sp.edit().putBoolean("block_ads", v).apply()
 
+    /** Private DNS for the app's web views: "off", a provider id, or "custom" with [dnsCustom]. */
+    var dns: String
+        get() = sp.getString("dns", "off") ?: "off"
+        set(v) = sp.edit().putString("dns", v).apply()
+
+    var dnsCustom: String
+        get() = sp.getString("dns_custom", "") ?: ""
+        set(v) = sp.edit().putString("dns_custom", v).apply()
+
+    /** Open browser tabs (JSON) and which one is in front. */
+    var tabs: String
+        get() = sp.getString("tabs", "") ?: ""
+        set(v) = sp.edit().putString("tabs", v).apply()
+
     var naming: String
         get() = sp.getString("naming", N_TITLE) ?: N_TITLE
         set(v) = sp.edit().putString("naming", v).apply()

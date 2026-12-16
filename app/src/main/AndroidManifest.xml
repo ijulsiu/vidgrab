@@ -63,6 +63,11 @@
             android:label="Browse"
             android:windowSoftInputMode="adjustResize" />
         <activity
+            android:name=".HistoryActivity"
+            android:exported="false"
+            android:label="History"
+            android:windowSoftInputMode="adjustResize" />
+        <activity
             android:name=".SettingsActivity"
             android:exported="false"
             android:label="Settings" />

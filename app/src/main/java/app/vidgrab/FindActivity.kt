@@ -123,6 +123,7 @@ class FindActivity : Activity() {
         setContentView(R.layout.activity_find)
         panel = findViewById(R.id.panel)
         slot = findViewById(R.id.slot)
+        slot.clipToOutline = true // the page and poster follow the rounded corners
         web = findViewById(R.id.web)
         poster = findViewById(R.id.poster)
         line = findViewById(R.id.line)
@@ -203,7 +204,7 @@ class FindActivity : Activity() {
         }
         synchronized(sites) { sites.clear(); sites += MediaUtil.serviceOf(host) }
         setStatus("Looking for the video on this page")
-        web.loadUrl(link)
+        PrivateDns.apply(this) { if (!isDestroyed) web.loadUrl(link) }
         main.postDelayed(noVideoTimeout, 20_000)
     }
 
@@ -677,6 +678,7 @@ class FindActivity : Activity() {
                 typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                 setTextColor(getColorStateList(R.color.chip_text))
                 setBackgroundResource(R.drawable.chip)
+                stateListAnimator = android.animation.AnimatorInflater.loadStateListAnimator(context, R.animator.press)
                 isClickable = true
                 isFocusable = true
                 contentDescription = ch.label + if (on) ", selected" else ""
@@ -686,7 +688,12 @@ class FindActivity : Activity() {
             })
         }
         val sound = choiceList.getOrNull(picked)?.sound == true
-        save.text = if (sound) "Save sound" else "Save video"
+        val label = choiceList.getOrNull(picked)?.label.orEmpty()
+        save.text = when {
+            sound -> "Save sound"
+            Regex("""\d+p""").matches(label) -> "Save $label video"
+            else -> "Save video"
+        }
     }
 
     private fun saveSelected() {

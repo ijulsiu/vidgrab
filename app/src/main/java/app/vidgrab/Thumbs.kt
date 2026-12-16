@@ -10,18 +10,27 @@ import android.util.LruCache
 import android.widget.FrameLayout
 import java.io.File
 
-/** A frame that keeps a 4:5 shape, for the thumbnails in the saved grid. */
+/** A frame with a fixed shape (height = width x [ratio]): 4:5 in the grid, 16:9 for the newest video. */
 class RatioFrame @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = null) : FrameLayout(ctx, attrs) {
+    var ratio = 1.25f
+        set(v) { if (field != v) { field = v; requestLayout() } }
+
     init { clipToOutline = true } // the picture follows the tile's rounded corners
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val w = MeasureSpec.getSize(widthMeasureSpec)
-        super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(w * 5 / 4, MeasureSpec.EXACTLY))
+        super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec((w * ratio).toInt(), MeasureSpec.EXACTLY))
     }
 }
 
 /** Text helpers shared by the screens. Pure, so they're unit tested. */
 object Ui {
+    /** "www.tiktok.com" -> "T", "9gag.com" -> "9": the first letter or digit, for a site's monogram. */
+    fun monogram(name: String): String {
+        val c = name.removePrefix("www.").removePrefix("m.").firstOrNull { it.isLetterOrDigit() } ?: return "+"
+        return c.uppercaseChar().toString()
+    }
+
     /** 42_000 -> "0:42", 3_723_000 -> "1:02:03". */
     fun duration(ms: Long): String {
         val s = (ms + 500) / 1000

@@ -32,9 +32,12 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
+                android:drawableStart="@drawable/rec_dot"
+                android:drawablePadding="8dp"
                 android:ellipsize="end"
+                android:fontFamily="sans-serif-medium"
                 android:maxLines="1"
-                android:textColor="@color/text_dim"
+                android:textColor="@color/text"
                 android:textSize="14sp"
                 tools:text="Instagram" />
 
@@ -51,7 +54,7 @@
         <FrameLayout
             android:id="@+id/slot"
             android:layout_width="match_parent"
-            android:layout_height="200dp"
+            android:layout_height="220dp"
             android:layout_marginStart="16dp"
             android:layout_marginEnd="16dp"
             android:background="@drawable/tile_bg">
@@ -124,13 +127,13 @@
 
                 <TextView
                     android:id="@+id/title"
+                    style="@style/Title"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
                     android:ellipsize="end"
-                    android:fontFamily="sans-serif-medium"
                     android:maxLines="2"
-                    android:textColor="@color/text"
-                    android:textSize="17sp"
+                    android:textSize="22sp"
                     android:visibility="gone"
                     tools:text="Sunset over the harbour" />
 
