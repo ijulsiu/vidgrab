@@ -291,3 +291,14 @@ class AdBlockTest {
         }
     }
 }
+
+class BrowserAddressTest {
+    @org.junit.Test
+    fun addressesOpenAndWordsSearch() {
+        org.junit.Assert.assertEquals("https://www.tiktok.com/@a/video/1", BrowserActivity.addressFor(" https://www.tiktok.com/@a/video/1 "))
+        org.junit.Assert.assertEquals("https://reddit.com/r/videos", BrowserActivity.addressFor("reddit.com/r/videos"))
+        org.junit.Assert.assertEquals("https://duckduckgo.com/?q=funny+cat+video", BrowserActivity.addressFor("funny cat video"))
+        org.junit.Assert.assertEquals("https://duckduckgo.com/?q=cats", BrowserActivity.addressFor("cats"))
+        org.junit.Assert.assertNull(BrowserActivity.addressFor("   "))
+    }
+}

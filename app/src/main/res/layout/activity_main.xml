@@ -24,6 +24,13 @@
             android:textSize="22sp" />
 
         <Button
+            android:id="@+id/open_browser"
+            style="@style/Btn.Text"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Browse" />
+
+        <Button
             android:id="@+id/open_settings"
             style="@style/Btn.Text"
             android:layout_width="wrap_content"
@@ -46,7 +53,7 @@
             android:layout_weight="1"
             android:autofillHints=""
             android:background="@drawable/field"
-            android:hint="Paste a link to a post"
+            android:hint="Paste a link, or search"
             android:imeOptions="actionGo"
             android:inputType="textUri"
             android:paddingStart="14dp"

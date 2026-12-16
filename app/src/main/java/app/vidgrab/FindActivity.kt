@@ -102,6 +102,8 @@ class FindActivity : Activity() {
     private var posterUrl: String? = null
     private var caption: String? = null
     private var infoAsked = false
+    /** Opened from the in-app browser: the videos are already known, so no page is loaded here. */
+    private var handoff = false
     @Volatile private var blockedAds = 0
 
     private val refreshTask = Runnable { refresh() }
@@ -169,6 +171,7 @@ class FindActivity : Activity() {
     /* ----------------------------- input ---------------------------------- */
 
     private fun handleIntent(intent: Intent?) {
+        intent?.getStringExtra(EXTRA_HANDOFF)?.let { startHandoff(it); return }
         val text = when (intent?.action) {
             Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)
             Intent.ACTION_VIEW -> intent.dataString
@@ -202,6 +205,35 @@ class FindActivity : Activity() {
         setStatus("Looking for the video on this page")
         web.loadUrl(link)
         main.postDelayed(noVideoTimeout, 20_000)
+    }
+
+    private fun startHandoff(json: String) {
+        val o = runCatching { org.json.JSONObject(json) }.getOrNull() ?: return showProblem("Something went wrong passing the video over. Tap Save again.")
+        handoff = true
+        infoAsked = true
+        pageUrl = o.optString("page")
+        pageTitle = o.optString("title")
+        source.text = Ui.siteName(pageUrl)
+        DebugLog.lastPage = pageUrl
+        line.visibility = View.GONE
+        fullPage.visibility = View.GONE
+        web.visibility = View.GONE
+        titleView.text = MediaUtil.cleanTitle(pageTitle, linkCode())
+        titleView.visibility = View.VISIBLE
+        caption = MediaUtil.cleanCaption(o.optString("caption")) ?: MediaUtil.captionFromTitle(pageTitle)
+        caption?.let { captionView.text = it; captionView.visibility = View.VISIBLE }
+        val cover = o.optString("poster").takeIf { it.startsWith("http") }
+        if (cover == null) slot.visibility = View.GONE else showPoster(cover, pageBehind = false)
+        val items = o.optJSONArray("items") ?: org.json.JSONArray()
+        if (items.length() == 0) return showProblem("No video was found on that page. Play the video, then tap Save again.")
+        setStatus("Reading the available qualities")
+        for (i in 0 until items.length()) {
+            val it = items.getJSONObject(i)
+            val h = HashMap<String, String>()
+            it.optJSONObject("headers")?.let { hj -> hj.keys().forEach { k -> h[k] = hj.getString(k) } }
+            onMediaFound(it.getString("url"), h)
+        }
+        DebugLog.log("From the browser: ${items.length()} item(s) on ${DebugLog.clean(pageUrl)}")
     }
 
     /** A dead end before any page loads: no player, just the message and Close. */
@@ -267,14 +299,21 @@ class FindActivity : Activity() {
         web.evaluateJavascript(POSTER_JS) { json ->
             val url = runCatching { org.json.JSONArray("[$json]").optString(0) }.getOrNull()
             if (url.isNullOrBlank() || !url.startsWith("http")) return@evaluateJavascript
-            posterUrl = url
-            val headers = mapOf("User-Agent" to userAgent, "Referer" to pageUrl)
-            io.execute {
-                val bmp = runCatching { Thumbs.decode(Http(headers).bytes(url, retries = 1)) }.getOrNull()
-                if (bmp != null) main.post {
-                    poster.setImageBitmap(bmp)
-                    if (!fullPageMode) { setPosterShown(true); showPage.visibility = View.VISIBLE }
-                }
+            showPoster(url, pageBehind = true)
+        }
+    }
+
+    /** Loads the post's cover into the panel. [pageBehind]: the live page is underneath and can be shown instead. */
+    private fun showPoster(url: String, pageBehind: Boolean) {
+        posterUrl = url
+        val headers = mapOf("User-Agent" to userAgent, "Referer" to pageUrl)
+        io.execute {
+            val bmp = runCatching { Thumbs.decode(Http(headers).bytes(url, retries = 1)) }.getOrNull()
+            main.post {
+                if (bmp == null) { if (!pageBehind) slot.visibility = View.GONE; return@post }
+                poster.setImageBitmap(bmp)
+                if (!fullPageMode) setPosterShown(true)
+                if (pageBehind && !fullPageMode) showPage.visibility = View.VISIBLE
             }
         }
     }
@@ -815,7 +854,7 @@ class FindActivity : Activity() {
 
     private fun enqueue(spec: JobSpec) {
         val host = Uri.parse(pageUrl).host?.lowercase().orEmpty()
-        val captionReady = caption != null || host.contains("vidara") || MediaUtil.serviceOf(host) == "doodstream"
+        val captionReady = caption != null || handoff || host.contains("vidara") || MediaUtil.serviceOf(host) == "doodstream"
         if (captionReady) { startJob(spec.copy(caption = caption)); return }
         // Not read yet (saved very quickly): read the post's caption now.
         web.evaluateJavascript(CAPTION_JS) { json ->
@@ -858,9 +897,11 @@ class FindActivity : Activity() {
     companion object {
         /** A link passed from the app's own paste box. */
         const val EXTRA_URL = "app.vidgrab.URL"
+        /** Videos the in-app browser already caught, with the page's title, caption and cover (JSON). */
+        const val EXTRA_HANDOFF = "app.vidgrab.HANDOFF"
 
         /** The post's cover image: the player's poster, else the page's share image. */
-        private val POSTER_JS = """
+        internal val POSTER_JS = """
             (function(){
               function m(s){ try { var e = document.querySelector(s); return e ? (e.getAttribute('content') || '').trim() : ''; } catch(x) { return ''; } }
               try { var v = document.querySelector('video[poster]'); if (v && v.poster) return v.poster; } catch(x) {}
@@ -869,7 +910,7 @@ class FindActivity : Activity() {
         """.trimIndent()
 
         /** Reports media URLs the page's player uses: XHR/fetch, <video> sources, JW Player config. */
-        private val SNIFF_JS = """
+        internal val SNIFF_JS = """
             (function(){
               if (window.__vidgrab) return; window.__vidgrab = 1;
               function rep(u){
@@ -921,7 +962,7 @@ class FindActivity : Activity() {
         """.trimIndent()
 
         /** The post's caption: TikTok/Instagram page elements first, then the usual meta tags. */
-        private val CAPTION_JS = """
+        internal val CAPTION_JS = """
             (function(){
               function t(s){ try { var e = document.querySelector(s); return e ? (e.innerText || '').trim() : ''; } catch(x) { return ''; } }
               function m(s){ try { var e = document.querySelector(s); return e ? (e.getAttribute('content') || '').trim() : ''; } catch(x) { return ''; } }

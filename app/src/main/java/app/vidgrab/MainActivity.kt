@@ -56,6 +56,7 @@ class MainActivity : Activity() {
         clear = findViewById(R.id.clear)
         grid.adapter = adapter
 
+        findViewById<Button>(R.id.open_browser).setOnClickListener { startActivity(Intent(this, BrowserActivity::class.java)) }
         findViewById<Button>(R.id.open_settings).setOnClickListener { startActivity(Intent(this, SettingsActivity::class.java)) }
         find.setOnClickListener { if (url.text.isBlank()) paste() else open(url.text.toString()) }
         url.setOnEditorActionListener { _, id, _ -> if (id == EditorInfo.IME_ACTION_GO) { open(url.text.toString()); true } else false }
@@ -116,8 +117,13 @@ class MainActivity : Activity() {
 
     private fun open(text: String) {
         val link = extractUrl(text.trim())
-        if (link == null) { toast("That isn't a link. Paste the post's link, starting with https://"); return }
         getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(url.windowToken, 0)
+        if (link == null) {
+            // Words, not a link: search for them in the browser.
+            if (text.isNotBlank()) startActivity(Intent(this, BrowserActivity::class.java).putExtra(BrowserActivity.EXTRA_URL, text.trim()))
+            url.text = null
+            return
+        }
         startActivity(Intent(this, FindActivity::class.java).putExtra(FindActivity.EXTRA_URL, link))
         url.text = null
     }

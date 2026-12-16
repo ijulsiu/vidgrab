@@ -13,6 +13,9 @@ that play plain MP4 or HLS video in the browser.
   cover, title and caption with the qualities on offer. Tap **Save video** (or pick **Sound only**) and the panel
   closes. The download carries on in the notification.
 - **From VidGrab:** paste a link in the box at the top and tap **Find**. The same panel opens.
+- **Browse:** tap **Browse** for a normal browser inside VidGrab, with ads blocked. When a page plays a video,
+  a **Save** bar appears at the bottom and opens the same panel. On feeds (TikTok, Reels) it saves the video on screen.
+  Typing words instead of a link in the box at the top searches for them (DuckDuckGo).
 - If nothing is found after a few seconds, tap play on the page in the panel (close any ad first).
   Sites that need you to log in: tap **Open full page to log in**.
 - VidGrab opens on your saved videos: thumbnails with their length, newest first. A red line fills under a video
@@ -21,6 +24,9 @@ that play plain MP4 or HLS video in the browser.
 - Everything is saved to **Download/VidGrab** (videos, sound files, captions and subtitles). Videos also show up in your gallery.
 - **Settings** has the default quality, Wi-Fi only, captions, subtitles, file names, and **Show debug info** for
   reporting a site that doesn't work (no cookies or passwords in it).
+
+## What's in 3.1
+- **Browse**: a built-in browser with ad blocking and a Save bar that appears when a page plays a video.
 
 ## What's in 3.0
 - **Ad blocking** in the player (on by default, in Settings): ads, pop-unders and trackers from known ad networks never load.
