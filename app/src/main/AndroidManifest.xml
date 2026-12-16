@@ -20,7 +20,6 @@
 
         <activity
             android:name=".MainActivity"
-            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
             android:exported="true"
             android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize">
@@ -28,7 +27,19 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- "Share" a link from the browser or another app -->
+        </activity>
+
+        <!-- Opens as a panel over the app a link is shared from, and closes once the download starts. -->
+        <activity
+            android:name=".FindActivity"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:label="Save with VidGrab"
+            android:taskAffinity=""
+            android:theme="@style/SheetTheme"
+            android:windowSoftInputMode="adjustResize">
+            <!-- "Share" a link from TikTok, Instagram, a browser or any other app -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -45,10 +56,6 @@
             </intent-filter>
         </activity>
 
-        <activity
-            android:name=".DownloadsActivity"
-            android:exported="false"
-            android:label="Downloads" />
         <activity
             android:name=".SettingsActivity"
             android:exported="false"

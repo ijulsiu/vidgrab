@@ -1,3 +1,14 @@
 <resources>
     <color name="icon_bg">#E5383B</color>
+    <!-- Base: near-black, because saved videos and thumbnails read best on dark. -->
+    <color name="bg">#0C0D12</color>
+    <color name="surface">#16181F</color>
+    <color name="raised">#262932</color>
+    <color name="line">#2E313B</color>
+    <color name="text">#F2F2F4</color>
+    <color name="text_dim">#A3A6B0</color>
+    <!-- The one accent. line_red marks progress (no text on it); save_red carries white text at 4.9:1. -->
+    <color name="line_red">#E5383B</color>
+    <color name="save_red">#D62F33</color>
+    <color name="save_red_pressed">#B5272B</color>
 </resources>

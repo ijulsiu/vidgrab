@@ -254,3 +254,40 @@ class RedditTest {
         assertTrue(f != MediaUtil.folderOf("https://v.redd.it/zzz999/DASH_720.mp4"))
     }
 }
+
+class UiTest {
+    @org.junit.Test
+    fun durations() {
+        org.junit.Assert.assertEquals("0:42", Ui.duration(42_000))
+        org.junit.Assert.assertEquals("0:42", Ui.duration(41_600))
+        org.junit.Assert.assertEquals("10:05", Ui.duration(605_000))
+        org.junit.Assert.assertEquals("1:02:03", Ui.duration(3_723_000))
+    }
+
+    @org.junit.Test
+    fun qualities() {
+        org.junit.Assert.assertEquals("1080p", Ui.quality(1080))
+        org.junit.Assert.assertEquals("Original", Ui.quality(0))
+        // Two 720p streams (different bitrates) collapse to one button; order is kept.
+        org.junit.Assert.assertEquals(listOf(0, 1, 3), Ui.firstOfEachHeight(listOf(1080, 720, 720, 480)))
+        org.junit.Assert.assertEquals(listOf(0), Ui.firstOfEachHeight(listOf(0, 0)))
+    }
+}
+
+class AdBlockTest {
+    @org.junit.Test
+    fun matchesAdNetworksAndTheirSubdomains() {
+        org.junit.Assert.assertTrue(AdBlock.isAd("securepubads.g.doubleclick.net"))
+        org.junit.Assert.assertTrue(AdBlock.isAd("pagead2.googlesyndication.com"))
+        org.junit.Assert.assertTrue(AdBlock.isAd("Cdn.PopAds.net."))
+        org.junit.Assert.assertTrue(AdBlock.isAd("imasdk.googleapis.com"))
+    }
+
+    @org.junit.Test
+    fun leavesSitesAndVideoHostsAlone() {
+        listOf("vidara.so", "www.tiktok.com", "v16-webapp.tiktok.com", "scontent.cdninstagram.com", "video.twimg.com",
+            "v.redd.it", "fonts.googleapis.com", "googleapis.com", "net", null, "").forEach {
+            org.junit.Assert.assertFalse("$it", AdBlock.isAd(it))
+        }
+    }
+}

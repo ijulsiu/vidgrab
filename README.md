@@ -4,36 +4,40 @@ A small Android app (Android 7.0+) that downloads videos from vidara.so, DoodStr
 that play plain MP4 or HLS video in the browser.
 
 ## Install
-1. Download the newest `VidGrab-<version>.apk` from this folder onto your phone.
+1. Download the newest `VidGrab-<version>.apk` (from a GitHub Actions run of this repo) onto your phone.
 2. Open it. Android asks you to allow installing from this source, so allow it.
 
-## What's in 2.0
-- **Downloads screen**: every download with progress, plus Open, Share, Retry, Cancel and Delete. History is kept.
-- **Settings**: default quality (ask / best / up to 720p / smallest), Wi-Fi only, subtitles, file naming.
-- **♪ button**: save only the sound as an M4A file.
-- **Faster, sturdier downloads**: 3 stream pieces at a time, automatic retries, and resume after a dropped connection.
-- **DASH (`.mpd`) streams**, with quality choice. DRM-protected and live streams are refused.
-- **Subtitles**: HLS/DASH WebVTT tracks are saved as `.srt` next to the video.
-- **Captions**: the post text (TikTok, Instagram, Facebook…) is saved as a `.txt` next to the video; view or copy it under Downloads.
-- **Debug info** button: copies a report (no cookies or tokens) to send when a site doesn't work.
-
 ## Use
-- Copy a video link, open VidGrab and tap **Paste link**. You can also tap **Share → VidGrab** in your browser.
-- The app opens the page in its built-in player and detects the video stream. If nothing shows up after a few
-  seconds, tap ▶ in the player (close any ad first).
-- Tap **Download**. For streams you can choose the quality. Progress shows in the notification, and you can leave the app.
-- Everything is saved to **Download/VidGrab** (videos, sound files and subtitles). Videos also show up in your gallery.
+- **From another app:** in TikTok, Instagram, X, Reddit or your browser, tap **Share** on a post and pick **VidGrab**.
+  A panel opens over the app you're in. It plays the page while it looks for the video, then shows the post's
+  cover, title and caption with the qualities on offer. Tap **Save video** (or pick **Sound only**) and the panel
+  closes. The download carries on in the notification.
+- **From VidGrab:** paste a link in the box at the top and tap **Find**. The same panel opens.
+- If nothing is found after a few seconds, tap play on the page in the panel (close any ad first).
+  Sites that need you to log in: tap **Open full page to log in**.
+- VidGrab opens on your saved videos: thumbnails with their length, newest first. A red line fills under a video
+  while it downloads. Tap a video to play it, or the **⋮** button to share it, read or copy its caption, delete it,
+  or try a failed download again.
+- Everything is saved to **Download/VidGrab** (videos, sound files, captions and subtitles). Videos also show up in your gallery.
+- **Settings** has the default quality, Wi-Fi only, captions, subtitles, file names, and **Show debug info** for
+  reporting a site that doesn't work (no cookies or passwords in it).
+
+## What's in 3.0
+- **Ad blocking** in the player (on by default, in Settings): ads, pop-unders and trackers from known ad networks never load.
+- Share-first design: the panel above replaces the old screen with its player and list of found files.
+  Every file the page used is still listed under **All files found on this page**.
+- Saved videos as a thumbnail grid. Finished videos use a frame from the file; downloads in progress use the post's cover image.
 
 ### Quality
-- Streams (HLS) with several qualities: a **Choose quality** list appears when you tap Download.
-- MP4 files: each item is labelled with its resolution (e.g. "720p · video with sound") and the best is listed first.
+- The panel shows one button per quality the stream or post offers (1080p, 720p, ...), plus **Sound only**.
+  Your Settings choice decides which one starts selected.
 - The app saves what the site offers; it can't make a video better than the source.
 
 ### DoodStream
 - DoodStream jumps between mirror domains (dood.to, d000d.com, ds2play.com, ...). Those hops are allowed,
   while script and tap redirects (ads) are still blocked.
 - Its video links have no file extension; the app catches them when the player starts loading the video.
-  Close the ads and tap play in the player (use **Bigger player** if needed).
+  Close the ads and tap play in the player (use **Open full page to log in** if the player is small).
 
 ### TikTok, Instagram, Facebook, X, Threads and Reddit
 - Short links (`vm.tiktok.com`, `instagr.am`, `fb.watch`, `facebook.com/share/v/...`, `t.co`) work, as do
@@ -41,7 +45,7 @@ that play plain MP4 or HLS video in the browser.
 - Reddit: `reddit.com` (www/old/new), `redd.it` and `/s/` share links work. Reddit offers each video as an HLS
   stream, a DASH stream and loose per-quality files; VidGrab keeps one stream entry with sound merged in.
 - X streams list each quality separately; VidGrab shows one entry ("Stream · up to 1080p") and lets you pick.
-- If the site asks you to log in, tap **Bigger player (for logging in)** and log in there. The app remembers it.
+- If the site asks you to log in, tap **Open full page to log in** and log in there. The app remembers it.
 - Instagram and Facebook often keep picture and sound in separate files. VidGrab labels each item ("Video only",
   "Sound only", "Video with sound") and merges the sound into the video automatically. If it says no sound
   was found, let the video play with sound for a few seconds, then tap Download again.

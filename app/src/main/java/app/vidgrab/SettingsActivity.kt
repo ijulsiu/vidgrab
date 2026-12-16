@@ -1,6 +1,11 @@
 package app.vidgrab
 
 import android.app.Activity
+import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.widget.Button
+import android.widget.Toast
 import android.graphics.Typeface
 import android.os.Bundle
 import android.widget.CompoundButton
@@ -22,9 +27,9 @@ class SettingsActivity : Activity() {
         }
         col.addView(TextView(this).apply {
             text = "Settings"
-            textSize = 24f
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(0xFFFFFFFF.toInt())
+            textSize = 22f
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            setTextColor(getColor(R.color.text))
         })
 
         section(col, "Video quality", "Used when a stream offers several qualities.")
@@ -42,8 +47,16 @@ class SettingsActivity : Activity() {
 
         section(col, "Downloads", null)
         col.addView(switch("Only download on Wi-Fi", "Downloads wait until you're on Wi-Fi instead of using mobile data.", Prefs.wifiOnly) { Prefs.wifiOnly = it })
-        col.addView(switch("Save captions", "Saves the post's text and hashtags as a .txt file next to the video. You can also copy it from the Downloads screen.", Prefs.saveCaption) { Prefs.saveCaption = it })
+        col.addView(switch("Save captions", "Saves the post's text and hashtags as a .txt file next to the video. You can also copy it from a saved video's options.", Prefs.saveCaption) { Prefs.saveCaption = it })
+        col.addView(switch("Block ads", "Stops ads, pop-unders and trackers from loading on the page while VidGrab looks for the video. Pop-up windows and ad redirects are always blocked.", Prefs.blockAds) { Prefs.blockAds = it })
         col.addView(switch("Save subtitles", "When a stream has subtitles, save them as .srt files next to the video, so players pick them up.", Prefs.subtitles) { Prefs.subtitles = it })
+
+        section(col, "When a site doesn't work", "Shows what VidGrab saw on the last page you opened: addresses without their access codes, no cookies or passwords. Copy it into a message when you report a problem.")
+        col.addView(Button(this, null, 0, R.style.Btn_Plain).apply {
+            text = "Show debug info"
+            setOnClickListener { showDebugInfo() }
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) }
+        })
 
         section(col, "About", null)
         val version = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: ""
@@ -52,12 +65,32 @@ class SettingsActivity : Activity() {
         setContentView(ScrollView(this).apply { addView(col) })
     }
 
+    private fun showDebugInfo() {
+        val report = DebugLog.report(this)
+        val text = TextView(this).apply {
+            this.text = report
+            textSize = 11f
+            setTextIsSelectable(true)
+            typeface = Typeface.MONOSPACE
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Debug info")
+            .setView(ScrollView(this).apply { addView(text) })
+            .setPositiveButton("Copy") { _, _ ->
+                getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("VidGrab debug info", report))
+                Toast.makeText(this, "Copied. Paste it in your message.", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
     private fun section(col: LinearLayout, title: String, hint: String?) {
         col.addView(TextView(this).apply {
             text = title
             textSize = 16f
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(0xFFFFFFFF.toInt())
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            setTextColor(getColor(R.color.text))
             setPadding(0, dp(22), 0, dp(4))
         })
         hint?.let { col.addView(note(it)) }
@@ -66,7 +99,7 @@ class SettingsActivity : Activity() {
     private fun note(s: String) = TextView(this).apply {
         text = s
         textSize = 13f
-        setTextColor(0xFFA1A1AA.toInt())
+        setTextColor(getColor(R.color.text_dim))
     }
 
     private fun radios(options: List<Pair<String, String>>, current: String, onPick: (String) -> Unit) = RadioGroup(this).apply {
@@ -76,7 +109,7 @@ class SettingsActivity : Activity() {
                 text = label
                 tag = value
                 isChecked = value == current
-                setTextColor(0xFFE4E4E7.toInt())
+                setTextColor(getColor(R.color.text))
             })
         }
         setOnCheckedChangeListener { g, checkedId -> (g.findViewById<RadioButton>(checkedId)?.tag as? String)?.let(onPick) }
@@ -89,7 +122,7 @@ class SettingsActivity : Activity() {
         addView(Switch(this@SettingsActivity).apply {
             text = label
             isChecked = value
-            setTextColor(0xFFE4E4E7.toInt())
+            setTextColor(getColor(R.color.text))
             setOnCheckedChangeListener { _: CompoundButton, v: Boolean -> onChange(v) }
         })
         addView(note(hint))

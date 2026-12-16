@@ -12,6 +12,10 @@ object DebugLog {
     private val lines = ArrayDeque<String>()
     private val fmt = SimpleDateFormat("HH:mm:ss", Locale.US)
 
+    /** The last page searched and what was found there, for the report in Settings. */
+    @Volatile var lastPage: String = ""
+    @Volatile var lastFound: List<String> = emptyList()
+
     /** Drops query strings: they often carry access tokens. */
     fun clean(url: String?): String = url?.substringBefore('?')?.substringBefore('#')?.take(160) ?: "-"
 
@@ -24,7 +28,7 @@ object DebugLog {
     @Synchronized
     private fun recent(n: Int) = lines.toList().takeLast(n)
 
-    fun report(ctx: Context, pageUrl: String, found: List<String>): String = buildString {
+    fun report(ctx: Context, pageUrl: String = lastPage, found: List<String> = lastFound): String = buildString {
         val pi = runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0) }.getOrNull()
         val webView = if (Build.VERSION.SDK_INT >= 26) WebView.getCurrentWebViewPackage()?.let { "${it.packageName} ${it.versionName}" } else null
         appendLine("VidGrab ${pi?.versionName ?: "?"} debug info")

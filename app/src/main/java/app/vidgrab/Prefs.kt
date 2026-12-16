@@ -39,6 +39,10 @@ object Prefs {
         get() = sp.getBoolean("save_caption", true)
         set(v) = sp.edit().putBoolean("save_caption", v).apply()
 
+    var blockAds: Boolean
+        get() = sp.getBoolean("block_ads", true)
+        set(v) = sp.edit().putBoolean("block_ads", v).apply()
+
     var naming: String
         get() = sp.getString("naming", N_TITLE) ?: N_TITLE
         set(v) = sp.edit().putString("naming", v).apply()

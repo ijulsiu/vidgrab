@@ -1,10 +1,57 @@
 <resources>
     <style name="AppTheme" parent="android:Theme.Material.NoActionBar">
-        <item name="android:colorPrimary">#E5383B</item>
-        <item name="android:colorPrimaryDark">#0C0D12</item>
-        <item name="android:colorAccent">#E5383B</item>
-        <item name="android:windowBackground">#0C0D12</item>
-        <item name="android:statusBarColor">#0C0D12</item>
-        <item name="android:navigationBarColor">#0C0D12</item>
+        <item name="android:colorPrimary">@color/line_red</item>
+        <item name="android:colorPrimaryDark">@color/bg</item>
+        <item name="android:colorAccent">@color/line_red</item>
+        <item name="android:colorControlActivated">@color/line_red</item>
+        <item name="android:windowBackground">@color/bg</item>
+        <item name="android:statusBarColor">@color/bg</item>
+        <item name="android:navigationBarColor">@color/bg</item>
+        <item name="android:textColorPrimary">@color/text</item>
+        <item name="android:textColorSecondary">@color/text_dim</item>
+    </style>
+
+    <!-- The panel that opens over another app when a link is shared to VidGrab. -->
+    <style name="SheetTheme" parent="AppTheme">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@color/surface</item>
+        <item name="android:windowAnimationStyle">@style/SheetAnimation</item>
+    </style>
+
+    <!-- Slides up from the bottom so it reads as a panel over the app you came from. -->
+    <style name="SheetAnimation">
+        <item name="android:activityOpenEnterAnimation">@anim/sheet_in</item>
+        <item name="android:activityCloseExitAnimation">@anim/sheet_out</item>
+        <item name="android:windowEnterAnimation">@anim/sheet_in</item>
+        <item name="android:windowExitAnimation">@anim/sheet_out</item>
+    </style>
+
+    <style name="Btn" parent="android:Widget.Material.Button.Borderless">
+        <item name="android:minHeight">48dp</item>
+        <item name="android:minWidth">48dp</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:textSize">15sp</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:textColor">@color/text</item>
+        <item name="android:paddingStart">16dp</item>
+        <item name="android:paddingEnd">16dp</item>
+        <item name="android:stateListAnimator">@null</item>
+    </style>
+    <style name="Btn.Save">
+        <item name="android:background">@drawable/btn_save</item>
+        <item name="android:textColor">@color/btn_save_text</item>
+        <item name="android:minHeight">52dp</item>
+        <item name="android:textSize">16sp</item>
+    </style>
+    <style name="Btn.Plain">
+        <item name="android:background">@drawable/btn_plain</item>
+    </style>
+    <style name="Btn.Text">
+        <item name="android:background">@drawable/btn_text</item>
+        <item name="android:textColor">@color/text_dim</item>
+        <item name="android:paddingStart">12dp</item>
+        <item name="android:paddingEnd">12dp</item>
     </style>
 </resources>

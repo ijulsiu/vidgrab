@@ -236,7 +236,7 @@ class DownloadService : Service() {
     private fun saveCaption(base: String, spec: JobSpec) {
         runCatching {
             val date = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
-            val text = "${spec.caption}\n\n—\n${spec.title}\nSource: ${spec.pageUrl}\nSaved: $date\n"
+            val text = "${spec.caption}\n\n--\n${spec.title}\nSource: ${spec.pageUrl}\nSaved: $date\n"
             val f = PendingFile.create(this, base, "txt", "text/plain")
             f.openStream().use { it.write(text.toByteArray()) }
             f.commit()
@@ -321,7 +321,7 @@ class DownloadService : Service() {
             .setSmallIcon(android.R.drawable.stat_sys_download_done).setAutoCancel(true)
         val tap = if (uri != null) Intent(Intent.ACTION_VIEW).setDataAndType(uri, contentResolver.getType(uri) ?: "video/*")
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        else Intent(this, DownloadsActivity::class.java)
+        else Intent(this, MainActivity::class.java)
         b.setContentIntent(PendingIntent.getActivity(this, id.toInt(), tap, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
         nm.notify(nextId.incrementAndGet(), b.build())
     }
@@ -334,13 +334,14 @@ class DownloadService : Service() {
             this, 1, Intent(this, DownloadService::class.java).setAction(ACTION_CANCEL),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val open = PendingIntent.getActivity(this, 0, Intent(this, DownloadsActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val more = if (queued.get() > 1) " (+${queued.get() - 1} waiting)" else ""
         return builder()
             .setContentTitle("Downloading video$more")
             .setContentText(text.substringAfter('\n'))
             .setStyle(Notification.BigTextStyle().bigText(text))
             .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setColor(getColor(R.color.line_red))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setProgress(max, progress, indeterminate)
