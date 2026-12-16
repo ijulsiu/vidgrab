@@ -62,7 +62,8 @@ class SettingsActivity : Activity() {
         val version = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: ""
         col.addView(note("VidGrab $version. Everything is saved to Download/VidGrab. Only download videos you have the right to keep."))
 
-        setContentView(ScrollView(this).apply { addView(col) })
+        // Leaves room for the status and navigation bars (Android 15 draws apps edge to edge).
+        setContentView(ScrollView(this).apply { fitsSystemWindows = true; addView(col) })
     }
 
     private fun showDebugInfo() {
