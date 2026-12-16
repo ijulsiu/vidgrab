@@ -57,6 +57,21 @@ object Prefs {
         get() = sp.getString("tabs", "") ?: ""
         set(v) = sp.edit().putString("tabs", v).apply()
 
+    /** Browse's address bar at the bottom of the screen, for one-handed use. */
+    var addressBottom: Boolean
+        get() = sp.getBoolean("address_bottom", false)
+        set(v) = sp.edit().putBoolean("address_bottom", v).apply()
+
+    /** Offer a link copied in another app when VidGrab opens. */
+    var offerClipboard: Boolean
+        get() = sp.getBoolean("offer_clipboard", true)
+        set(v) = sp.edit().putBoolean("offer_clipboard", v).apply()
+
+    /** When the last copied link was offered (clipboard timestamp), so the same one isn't offered twice. */
+    var clipboardSeen: Long
+        get() = sp.getLong("clipboard_seen", 0)
+        set(v) = sp.edit().putLong("clipboard_seen", v).apply()
+
     var naming: String
         get() = sp.getString("naming", N_TITLE) ?: N_TITLE
         set(v) = sp.edit().putString("naming", v).apply()

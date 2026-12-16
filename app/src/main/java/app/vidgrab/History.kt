@@ -97,6 +97,38 @@ object HistoryStore {
     }
 }
 
+/** Pages you bookmarked in Browse, newest first. */
+object Bookmarks {
+    private lateinit var sp: SharedPreferences
+    private val list = ArrayList<Visit>()
+
+    @Synchronized
+    fun init(ctx: Context) {
+        if (::sp.isInitialized) return
+        sp = ctx.applicationContext.getSharedPreferences("bookmarks", Context.MODE_PRIVATE)
+        val arr = runCatching { JSONArray(sp.getString("items", "[]")) }.getOrDefault(JSONArray())
+        for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { list += Visit(it.optString("u"), it.optString("t"), it.optLong("d")) }
+    }
+
+    @Synchronized fun all(): List<Visit> = list.toList()
+    @Synchronized fun has(url: String) = list.any { it.url == url }
+
+    @Synchronized
+    fun add(url: String, title: String) {
+        if (has(url) || !url.startsWith("http")) return
+        list.add(0, Visit(url, title, System.currentTimeMillis()))
+        save()
+    }
+
+    @Synchronized fun remove(url: String) { list.removeAll { it.url == url }; save() }
+
+    private fun save() {
+        val arr = JSONArray()
+        list.forEach { arr.put(JSONObject().put("u", it.url).put("t", it.title).put("d", it.time)) }
+        sp.edit().putString("items", arr.toString()).apply()
+    }
+}
+
 /** Pages opened in Browse, newest first, grouped by day. Tapping one opens it in the current tab. */
 class HistoryActivity : Activity() {
 

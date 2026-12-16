@@ -387,9 +387,16 @@ class DownloadService : Service() {
 
         fun guessExt(url: String, contentType: String?): String {
             val path = Uri.parse(url).lastPathSegment?.lowercase().orEmpty()
-            listOf("mp4", "webm", "mkv", "mov", "m4v").firstOrNull { path.endsWith(".$it") }?.let { return it }
+            listOf("mp4", "webm", "mkv", "mov", "m4v", "jpg", "jpeg", "png", "webp", "gif", "heic").firstOrNull { path.endsWith(".$it") }
+                ?.let { return if (it == "jpeg") "jpg" else it }
             val ct = contentType?.lowercase().orEmpty()
             return when {
+                "image/jpeg" in ct -> "jpg"
+                "image/png" in ct -> "png"
+                "image/webp" in ct -> "webp"
+                "image/gif" in ct -> "gif"
+                "image/heic" in ct -> "heic"
+                "image/" in ct -> "jpg"
                 "webm" in ct -> "webm"
                 "matroska" in ct -> "mkv"
                 "quicktime" in ct -> "mov"
@@ -401,6 +408,11 @@ class DownloadService : Service() {
             "webm" -> "video/webm"
             "mkv" -> "video/x-matroska"
             "mov" -> "video/quicktime"
+            "jpg" -> "image/jpeg"
+            "png" -> "image/png"
+            "webp" -> "image/webp"
+            "gif" -> "image/gif"
+            "heic" -> "image/heic"
             else -> "video/mp4"
         }
 

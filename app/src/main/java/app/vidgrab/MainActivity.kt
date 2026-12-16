@@ -79,13 +79,60 @@ class MainActivity : Activity() {
                 }
                 .setNegativeButton("Cancel", null).show()
         }
+        findViewById<Button>(R.id.clip_dismiss).setOnClickListener { hideClip() }
+        findViewById<Button>(R.id.clip_save).setOnClickListener { clipLink?.let { open(it) }; hideClip() }
         askPermissions()
+    }
+
+    /* ----------------------------- copied link ----------------------------- */
+
+    private var clipLink: String? = null
+
+    // Android only lets an app read the clipboard while it has focus.
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) checkClipboard()
+    }
+
+    /**
+     * Offers a link copied in another app. Reads the clipboard only when it holds something new (by its
+     * timestamp), so Android's "pasted from your clipboard" notice doesn't show every time you come back.
+     */
+    private fun checkClipboard() {
+        if (!Prefs.offerClipboard) return
+        val cm = getSystemService(ClipboardManager::class.java)
+        val desc = cm.primaryClipDescription ?: return
+        if (!desc.hasMimeType("text/*")) return
+        val stamp = if (Build.VERSION.SDK_INT >= 26) desc.timestamp else 0L
+        if (stamp != 0L && stamp <= Prefs.clipboardSeen) return
+        val text = runCatching { cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString() }.getOrNull() ?: return
+        val link = extractUrl(text) ?: return
+        if (stamp != 0L) Prefs.clipboardSeen = stamp else if (link == clipLink) return
+        if (DownloadStore.all().any { it.spec.pageUrl == link }) return // already saved
+        clipLink = link
+        findViewById<TextView>(R.id.clip_link).text = link.substringAfter("://").removePrefix("www.")
+        findViewById<View>(R.id.clip_card).visibility = View.VISIBLE
+    }
+
+    private fun showUpdate(r: Updater.Release) {
+        findViewById<TextView>(R.id.update_text).text = "VidGrab ${r.version} is out"
+        findViewById<Button>(R.id.update_notes).apply {
+            visibility = if (r.notes.isBlank()) View.GONE else View.VISIBLE
+            setOnClickListener { showText("What's new in ${r.version}", r.notes) }
+        }
+        findViewById<Button>(R.id.update_go).setOnClickListener { Updater.download(this, r) }
+        findViewById<View>(R.id.update_card).visibility = View.VISIBLE
+    }
+
+    private fun hideClip() {
+        findViewById<View>(R.id.clip_card).visibility = View.GONE
     }
 
     override fun onResume() {
         super.onResume()
         DownloadStore.addListener(listener)
         render()
+        Updater.check(this, force = false, found = { r -> r?.let { showUpdate(it) } })
     }
 
     override fun onPause() {
@@ -141,7 +188,7 @@ class MainActivity : Activity() {
 
     private fun tap(e: DownloadStore.Entry) {
         val uri = savedUri(e)
-        if (e.status == DownloadStore.DONE && uri != null) openFile(uri) else options(e)
+        if (e.status == DownloadStore.DONE && uri != null) play(e) else options(e)
     }
 
     private fun options(e: DownloadStore.Entry) {
@@ -150,7 +197,8 @@ class MainActivity : Activity() {
         when {
             e.active -> items += "Cancel download" to { DownloadService.cancel(this, e.id) }
             e.status == DownloadStore.DONE && uri != null -> {
-                items += "Open" to { openFile(uri) }
+                items += (if (e.spec.photo) "View" else "Play") to { play(e) }
+                items += "Open in another app" to { openFile(uri) }
                 items += "Share" to { share(uri, e.spec.caption) }
                 if (!e.spec.caption.isNullOrBlank()) {
                     items += "Copy caption" to { copyCaption(e.spec.caption) }
@@ -172,10 +220,14 @@ class MainActivity : Activity() {
             .show()
     }
 
+    private fun play(e: DownloadStore.Entry) {
+        startActivity(Intent(this, PlayerActivity::class.java).putExtra(PlayerActivity.EXTRA_ID, e.id))
+    }
+
     private fun savedUri(e: DownloadStore.Entry) = e.savedUri?.takeIf { it.isNotEmpty() }?.let { Uri.parse(it) }
 
     private fun openFile(uri: Uri) {
-        val type = contentResolver.getType(uri) ?: "video/*"
+        val type = contentResolver.getType(uri) ?: "*/*"
         runCatching {
             startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
         }.onFailure { toast("No app can open this file, or it was deleted") }
@@ -306,7 +358,7 @@ class MainActivity : Activity() {
             else -> e.detail.ifEmpty { "Starting" }
         }
         h.frame.contentDescription = when {
-            e.status == DownloadStore.DONE -> listOf("Play $title", site, h.meta.text).filter { it.isNotEmpty() }.joinToString(", ")
+            e.status == DownloadStore.DONE -> listOf((if (e.spec.photo) "View " else "Play ") + title, site, h.meta.text).filter { it.isNotEmpty() }.joinToString(", ")
             else -> "$title, ${h.meta.text}"
         }
         h.more.contentDescription = "Options for $title"

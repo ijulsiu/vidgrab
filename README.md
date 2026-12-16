@@ -25,6 +25,18 @@ that play plain MP4 or HLS video in the browser.
 - **Settings** has the default quality, Wi-Fi only, captions, subtitles, file names, and **Show debug info** for
   reporting a site that doesn't work (no cookies or passwords in it).
 
+## What's in 3.7
+- **Copied links**: copy a post's link in any app, open VidGrab, and a card offers to save it (Settings > Offer copied links).
+- **Photo posts**: TikTok photo posts, Instagram and Threads carousels, X and Reddit picture posts offer
+  **N photos**. Each picture is saved to Download/VidGrab, numbered in post order. On Instagram VidGrab steps
+  through the carousel itself, since later pictures only load when you swipe to them.
+- **Player**: tap a saved video to watch it in VidGrab, with its caption underneath, Share and Copy caption.
+  Swipe up for the next video, down for the previous one. **Open in app** hands it to your usual player.
+- **Bookmarks** (⋮ > Add bookmark) on Browse's start page, and **Desktop site** per tab.
+- **Address bar at the bottom** for one-handed use (Settings > Browse).
+- **Updates**: VidGrab checks GitHub Releases twice a day and offers new versions (also Settings > Check for updates).
+  Android asks once to let VidGrab install updates. Each push to main publishes a release.
+
 ## What's in 3.6
 - **Copy caption** button in the share panel copies the whole caption. Tap the caption to read all of it.
   Saved videos' ⋮ menu also has **Copy caption**.

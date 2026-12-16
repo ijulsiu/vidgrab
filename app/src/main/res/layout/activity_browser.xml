@@ -13,8 +13,10 @@
         android:orientation="vertical">
 
         <LinearLayout
+            android:id="@+id/toolbar"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:background="@color/bg"
             android:gravity="center_vertical"
             android:paddingStart="12dp"
             android:paddingTop="8dp"
@@ -202,6 +204,23 @@
                         android:text="When a page plays a video, a Save bar slides up at the bottom."
                         android:textColor="@color/text_dim"
                         android:textSize="15sp" />
+
+                    <TextView
+                        android:id="@+id/bookmarks_title"
+                        style="@style/Title.Section"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="20dp"
+                        android:layout_marginBottom="4dp"
+                        android:accessibilityHeading="true"
+                        android:text="Bookmarks"
+                        android:visibility="gone" />
+
+                    <LinearLayout
+                        android:id="@+id/bookmarks"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical" />
 
                     <LinearLayout
                         android:id="@+id/recent_header"

@@ -23,13 +23,15 @@ data class JobSpec(
     val caption: String? = null,
     /** The post's cover image, shown in the saved grid until the video's own frame is available. */
     val thumb: String? = null,
+    /** A photo from a picture post: saved as is, shown as a still. */
+    val photo: Boolean = false,
 ) {
     val isDash get() = dashVideo != null || dashAudio != null
 
     fun toJson(): JSONObject = JSONObject().apply {
         put("url", url); put("audioUrl", audioUrl); put("title", title); put("pageUrl", pageUrl)
         put("headers", JSONObject(headers as Map<*, *>))
-        put("audioOnly", audioOnly); put("dashVideo", dashVideo); put("dashAudio", dashAudio); put("caption", caption); put("thumb", thumb)
+        put("audioOnly", audioOnly); put("dashVideo", dashVideo); put("dashAudio", dashAudio); put("caption", caption); put("thumb", thumb); put("photo", photo)
         put("subs", JSONArray().apply { subs.forEach { put(JSONObject().put("url", it.url).put("lang", it.lang).put("hls", it.hls)) } })
     }
 
@@ -47,7 +49,7 @@ data class JobSpec(
                 url = o.getString("url"), audioUrl = o.optStringOrNull("audioUrl"), title = o.optString("title", "video"),
                 pageUrl = o.optString("pageUrl"), headers = headers, audioOnly = o.optBoolean("audioOnly"),
                 dashVideo = o.optStringOrNull("dashVideo"), dashAudio = o.optStringOrNull("dashAudio"), subs = subs,
-                caption = o.optStringOrNull("caption"), thumb = o.optStringOrNull("thumb"),
+                caption = o.optStringOrNull("caption"), thumb = o.optStringOrNull("thumb"), photo = o.optBoolean("photo"),
             )
         }
     }

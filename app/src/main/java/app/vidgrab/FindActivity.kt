@@ -83,7 +83,7 @@ class FindActivity : Activity() {
     }
 
     /** One quality button under the video. */
-    private class Choice(val label: String, val height: Int, val sound: Boolean, val run: (done: () -> Unit) -> Unit)
+    private class Choice(val label: String, val height: Int, val sound: Boolean, val photo: Boolean = false, val run: (done: () -> Unit) -> Unit)
 
     /** Quality playlists listed by a main playlist we already show: hidden as duplicates. */
     private val coveredStreams: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
@@ -106,8 +106,34 @@ class FindActivity : Activity() {
     /** Opened from the in-app browser: the videos are already known, so no page is loaded here. */
     private var handoff = false
     @Volatile private var blockedAds = 0
+    /** Pictures in a photo post (carousel), in order. */
+    private val photos = LinkedHashSet<String>()
+    private var photoScans = 0
 
     private val refreshTask = Runnable { refresh() }
+
+    /**
+     * Looks for a photo post's pictures a few times as the page settles. On a carousel it taps the post's own
+     * Next button between looks, since pictures further along only load when you swipe to them.
+     */
+    private val photoScan: Runnable = object : Runnable {
+        override fun run() {
+            if (isDestroyed || saving || handoff) return
+            photoScans++
+            web.evaluateJavascript(PHOTOS_JS) { json ->
+                val list = runCatching { org.json.JSONArray(org.json.JSONArray("[$json]").optString(0)) }.getOrNull()
+                val before = photos.size
+                if (list != null) for (i in 0 until list.length()) list.optString(i).takeIf { it.startsWith("http") }?.let { photos += it }
+                if (photos.size != before) { DebugLog.log("Photos on page: ${photos.size}"); scheduleRefresh() }
+                if (photoScans >= 25) return@evaluateJavascript
+                if (photos.isNotEmpty()) {
+                    web.evaluateJavascript(NEXT_PHOTO_JS) { moved -> if (moved == "true") main.postDelayed(this, 700) }
+                } else if (photoScans < 4) {
+                    main.postDelayed(this, 2500)
+                }
+            }
+        }
+    }
 
     private val noVideoTimeout = Runnable {
         if (candidates.isEmpty()) {
@@ -409,6 +435,7 @@ class FindActivity : Activity() {
                 if (!docStartScript) view.evaluateJavascript(SNIFF_JS, null)
                 view.evaluateJavascript(PLAY_JS, null)
                 main.postDelayed({ web.evaluateJavascript(PLAY_JS, null) }, 2500)
+                if (photoScans == 0) main.postDelayed(photoScan, 1500)
                 if (candidates.isEmpty()) setStatus("Page loaded. Still looking for the video.")
                 view.title?.let { if (it.isNotBlank() && !it.startsWith("http")) pageTitle = it }
                 DebugLog.log("Page loaded: ${DebugLog.clean(url)}" + if (blockedAds > 0) ", $blockedAds ad requests blocked" else "")
@@ -614,35 +641,44 @@ class FindActivity : Activity() {
         main.postDelayed(refreshTask, 150)
     }
 
-    /** Picks the video to offer and lays out its quality buttons. */
+    /** Picks the video (or the post's photos) to offer and lays out the choices. */
     private fun refresh() {
         val list = sorted()
         sortRows(list)
         updateAllFoundLabel()
         DebugLog.lastFound = list.map { "${describe(it).substringBefore(" (")} ${DebugLog.clean(it.url)}" }
-        if (list.isEmpty() || saving) return
+        if ((list.isEmpty() && photos.isEmpty()) || saving) return
+        main.removeCallbacks(noVideoTimeout)
         line.visibility = View.GONE
         readPageInfo()
 
-        val primary = list.firstOrNull { it.tracks?.audioOnly != true } ?: list.first()
-        if (!primary.ready) {
-            setStatus("Reading the available qualities")
+        val built = ArrayList<Choice>()
+        var waitText: String? = null
+        if (list.isNotEmpty()) {
+            val primary = list.firstOrNull { it.tracks?.audioOnly != true } ?: list.first()
+            when {
+                !primary.ready -> waitText = "Reading the available qualities"
+                primary.problem != null -> waitText = primary.problem
+                else -> built += buildChoices(primary, list)
+            }
+        }
+        if (photos.isNotEmpty()) {
+            val n = photos.size
+            built += Choice(if (n == 1) "Photo" else "$n photos", 0, false, photo = true) { d -> savePhotos(d) }
+        }
+        if (built.isEmpty()) {
+            setStatus(waitText ?: "Reading the available qualities")
+            if (waitText != null && list.isNotEmpty() && list.first().problem != null) choicesScroll.visibility = View.GONE
             save.isEnabled = false
             return
         }
-        primary.problem?.let {
-            setStatus(it)
-            choicesScroll.visibility = View.GONE
-            save.isEnabled = false
-            return
-        }
-        val built = buildChoices(primary, list)
         if (built.map { it.label } != choiceList.map { it.label }) {
-            val keep = choiceList.getOrNull(picked)?.label
+            val keep = choiceList.getOrNull(picked)?.label?.takeUnless { it.endsWith("photos") }
             choiceList = built
-            val video = built.filter { !it.sound }
+            val video = built.filter { !it.sound && !it.photo }
             picked = built.indexOfFirst { it.label == keep }.takeIf { it >= 0 }
-                ?: (Prefs.pick(video.map { it.height }) ?: 0).coerceAtMost(built.lastIndex)
+                ?: if (video.isEmpty() && photos.isNotEmpty()) built.indexOfFirst { it.photo } // a photo post: its music isn't the point
+                else (Prefs.pick(video.map { it.height }) ?: 0).coerceAtMost(built.lastIndex)
             drawChoices()
         }
         status.visibility = View.GONE
@@ -717,7 +753,9 @@ class FindActivity : Activity() {
         }
         val sound = choiceList.getOrNull(picked)?.sound == true
         val label = choiceList.getOrNull(picked)?.label.orEmpty()
+        val photo = choiceList.getOrNull(picked)?.photo == true
         save.text = when {
+            photo -> if (photos.size == 1) "Save photo" else "Save ${photos.size} photos"
             sound -> "Save sound"
             Regex("""\d+p""").matches(label) -> "Save $label video"
             else -> "Save video"
@@ -900,6 +938,36 @@ class FindActivity : Activity() {
         }
     }
 
+    /** Each picture becomes its own saved item, numbered in post order. The caption goes with the first. */
+    private fun savePhotos(done: () -> Unit) {
+        val list = photos.toList()
+        if (list.isEmpty()) { done(); return }
+        val base = titleFor()
+        withCaption { cap ->
+            list.forEachIndexed { i, url ->
+                val h = LinkedHashMap<String, String>()
+                h["User-Agent"] = userAgent
+                h["Referer"] = pageUrl
+                CookieManager.getInstance().getCookie(url)?.let { if (it.isNotBlank()) h["Cookie"] = it }
+                val name = if (list.size == 1) base else "$base (${i + 1} of ${list.size})"
+                DownloadService.enqueue(this, JobSpec(url, null, name, pageUrl, h, caption = if (i == 0) cap else null, thumb = url, photo = true))
+            }
+            toast(if (list.size == 1) "Saving the photo to Download/VidGrab" else "Saving ${list.size} photos to Download/VidGrab")
+            finish()
+        }
+    }
+
+    /** Runs [then] with the post's caption, reading it first if it hasn't been read yet. */
+    private fun withCaption(then: (String?) -> Unit) {
+        val ready = caption != null || handoff || !MediaUtil.hasCaptions(Uri.parse(pageUrl).host.orEmpty())
+        if (ready) { then(caption); return }
+        web.evaluateJavascript(CAPTION_JS) { json ->
+            val raw = runCatching { org.json.JSONArray("[$json]").optString(0) }.getOrNull()
+            caption = MediaUtil.cleanCaption(raw) ?: MediaUtil.captionFromTitle(pageTitle)
+            then(caption)
+        }
+    }
+
     private fun startJob(spec: JobSpec) {
         DownloadService.enqueue(this, spec)
         toast(if (spec.audioOnly) "Saving the sound to Download/VidGrab" else "Saving to Download/VidGrab")
@@ -1019,6 +1087,70 @@ class FindActivity : Activity() {
               } catch(x) {}
               return t('[data-e2e="browse-video-desc"]') || t('[data-e2e="video-desc"]') || t('article [data-testid="tweetText"]') ||
                      m('meta[property="og:description"]') || m('meta[name="twitter:description"]') || m('meta[name="description"]') || '';
+            })();
+        """.trimIndent()
+
+        /**
+         * The pictures of a photo post, full size, as a JSON array. TikTok from its page data; Instagram,
+         * Threads, X and Reddit from the post's images (large ones only, so avatars and icons are skipped).
+         */
+        internal val PHOTOS_JS = """
+            (function(){
+              var out = [], seen = {};
+              function add(u){ if (u && /^https?:/.test(u) && !seen[u]) { seen[u] = 1; out.push(u); } }
+              function big(img){ return (img.naturalWidth || img.width || 0) >= 300; }
+              function best(img){
+                var ss = img.getAttribute('srcset'), b = null, w = 0;
+                if (ss) ss.split(',').forEach(function(p){ var a = p.trim().split(/\s+/); var n = parseInt(a[1]) || 0; if (a[0] && n >= w) { w = n; b = a[0]; } });
+                return b || img.currentSrc || img.src;
+              }
+              var host = location.hostname;
+              try {
+                if (/tiktok\.com$/.test(host)) {
+                  var id = (location.pathname.match(/\/(?:photo|video)\/(\d+)/) || [])[1];
+                  var u = document.getElementById('__UNIVERSAL_DATA_FOR_REHYDRATION__');
+                  if (u) {
+                    var it = JSON.parse(u.textContent).__DEFAULT_SCOPE__['webapp.video-detail'].itemInfo.itemStruct;
+                    if (it && it.imagePost && (!id || it.id == id)) it.imagePost.images.forEach(function(im){
+                      var l = im.imageURL && im.imageURL.urlList; if (l && l.length) add(l[0]);
+                    });
+                  }
+                } else if (/instagram\.com$/.test(host)) {
+                  var art = document.querySelector('article') || document.querySelector('main');
+                  if (art) art.querySelectorAll('img').forEach(function(img){
+                    if ((img.alt || '').toLowerCase().indexOf('profile picture') >= 0 || !big(img)) return;
+                    add(best(img));
+                  });
+                } else if (/threads\.(com|net)$/.test(host)) {
+                  document.querySelectorAll('img').forEach(function(img){
+                    if ((img.alt || '').toLowerCase().indexOf('profile picture') >= 0 || !big(img)) return;
+                    if (/cdninstagram|fbcdn/.test(img.src)) add(best(img));
+                  });
+                } else if (/(^|\.)(x|twitter)\.com$/.test(host)) {
+                  var tw = document.querySelector('article');
+                  if (tw) tw.querySelectorAll('img[src*="pbs.twimg.com/media"]').forEach(function(img){
+                    add(img.src.replace(/([?&]name=)\w+/, '${'$'}1orig'));
+                  });
+                } else if (/reddit\.com$/.test(host)) {
+                  var post = document.querySelector('shreddit-post') || document;
+                  post.querySelectorAll('img').forEach(function(img){
+                    var s = best(img);
+                    if (!big(img) || !/i\.redd\.it|preview\.redd\.it/.test(s)) return;
+                    var m = s.match(/preview\.redd\.it\/([a-z0-9]+\.(?:jpg|jpeg|png|webp|gif))/i);
+                    add(m ? 'https://i.redd.it/' + m[1] : s);
+                  });
+                }
+              } catch (e) {}
+              return JSON.stringify(out);
+            })();
+        """.trimIndent()
+
+        /** Taps a carousel's Next button, if it has one, so the next picture loads. Returns whether it moved. */
+        private val NEXT_PHOTO_JS = """
+            (function(){
+              var b = document.querySelector('article button[aria-label="Next"]') || document.querySelector('button[aria-label="Next"]');
+              if (b && !b.disabled) { b.click(); return true; }
+              return false;
             })();
         """.trimIndent()
 

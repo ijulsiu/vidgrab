@@ -123,3 +123,37 @@ class CaptionCleanTest {
         assertEquals("I want more falafel", MediaUtil.cleanCaption("I want more falafel"))
     }
 }
+
+class UpdaterTest {
+    @Test
+    fun comparesVersionsByNumber() {
+        assertTrue(Updater.isNewer("3.10", "3.9"))
+        assertTrue(Updater.isNewer("v3.7", "3.6"))
+        assertTrue(Updater.isNewer("4.0", "3.12.1"))
+        assertTrue(!Updater.isNewer("3.6", "3.6"))
+        assertTrue(!Updater.isNewer("3.5.9", "3.6"))
+    }
+
+    @Test
+    fun readsTheReleasesApk() {
+        val json = """{"tag_name":"v3.8","body":"New things","assets":[
+            {"name":"notes.txt","browser_download_url":"https://x.test/notes.txt"},
+            {"name":"VidGrab-3.8.apk","browser_download_url":"https://x.test/VidGrab-3.8.apk"}]}"""
+        val r = Updater.parse(json)!!
+        assertEquals("3.8", r.version)
+        assertEquals("https://x.test/VidGrab-3.8.apk", r.apkUrl)
+        assertEquals("New things", r.notes)
+        // A release without an APK isn't an update.
+        assertTrue(Updater.parse("""{"tag_name":"v3.9","assets":[]}""") == null)
+    }
+}
+
+class DesktopAgentTest {
+    @Test
+    fun keepsThePhonesChromeVersion() {
+        val mobile = "Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.6778.81 Mobile Safari/537.36"
+        val d = BrowserActivity.desktopAgent(mobile)
+        assertTrue(d.contains("Chrome/131.0.6778.81 Safari/537.36"))
+        assertTrue(!d.contains("Mobile") && !d.contains("Android"))
+    }
+}

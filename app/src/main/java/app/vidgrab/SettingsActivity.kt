@@ -50,6 +50,10 @@ class SettingsActivity : Activity() {
         col.addView(switch("Block ads", "Stops ads, pop-unders and trackers from loading on the page while VidGrab looks for the video. Pop-up windows and ad redirects are always blocked.", Prefs.blockAds) { Prefs.blockAds = it })
         col.addView(switch("Save subtitles", "When a stream has subtitles, save them as .srt files next to the video, so players pick them up.", Prefs.subtitles) { Prefs.subtitles = it })
 
+        section(col, "Browse", null)
+        col.addView(switch("Address bar at the bottom", "Easier to reach with one hand. Takes effect the next time you open Browse.", Prefs.addressBottom) { Prefs.addressBottom = it })
+        col.addView(switch("Offer copied links", "When you open VidGrab with a link on the clipboard, a card offers to save it.", Prefs.offerClipboard) { Prefs.offerClipboard = it })
+
         section(col, "Private DNS", "Looks up sites over encrypted DNS in Browse and in the share panel, instead of the network's DNS. Downloads still use the phone's DNS. Android's own Private DNS setting, if you use it, covers the whole phone.")
         val dnsButton = Button(this, null, 0, R.style.Btn_Plain)
         dnsButton.text = "Private DNS: ${PrivateDns.label()}"
@@ -66,6 +70,25 @@ class SettingsActivity : Activity() {
         section(col, "About", null)
         val version = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: ""
         col.addView(note("VidGrab $version. Everything is saved to Download/VidGrab. Only download videos you have the right to keep."))
+        col.addView(Button(this, null, 0, R.style.Btn_Plain).apply {
+            text = "Check for updates"
+            setOnClickListener {
+                text = "Checking…"
+                Updater.check(this@SettingsActivity, force = true, found = { r ->
+                    text = "Check for updates"
+                    if (r == null) toast("You have the latest version")
+                    else android.app.AlertDialog.Builder(this@SettingsActivity)
+                        .setTitle("VidGrab ${r.version} is out")
+                        .setMessage(r.notes.ifBlank { "A newer version is ready." })
+                        .setPositiveButton("Update") { _, _ -> Updater.download(this@SettingsActivity, r) }
+                        .setNegativeButton("Later", null).show()
+                }, failed = {
+                    text = "Check for updates"
+                    toast("Couldn't reach GitHub to check. Try again later.")
+                })
+            }
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) }
+        })
 
         // Leaves room for the status and navigation bars (Android 15 draws apps edge to edge).
         setContentView(ScrollView(this).apply { fitsSystemWindows = true; addView(col) })
@@ -132,5 +155,6 @@ class SettingsActivity : Activity() {
         addView(note(hint))
     }
 
+    private fun toast(s: String) = android.widget.Toast.makeText(this, s, android.widget.Toast.LENGTH_LONG).show()
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 }

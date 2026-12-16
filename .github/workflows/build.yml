@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write # to publish releases from main
 
 jobs:
   build:
@@ -56,3 +56,18 @@ jobs:
           name: ${{ env.APK_NAME }}
           path: ${{ env.APK_PATH }}
           if-no-files-found: error
+
+      # One release per version pushed to main; the app's update check reads the latest one.
+      - name: Publish release
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ver="${APK_NAME#VidGrab-}"
+          if gh release view "v$ver" >/dev/null 2>&1; then
+            echo "v$ver is already released"
+          else
+            awk -v h="## What's in $ver" '$0==h{f=1;next} /^## /{f=0} f' README.md > notes.md
+            [ -s notes.md ] || echo "VidGrab $ver" > notes.md
+            gh release create "v$ver" "$APK_PATH" --title "VidGrab $ver" --notes-file notes.md --target "$GITHUB_SHA"
+          fi

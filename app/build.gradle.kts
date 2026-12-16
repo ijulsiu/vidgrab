@@ -22,8 +22,8 @@ android {
         applicationId = "app.vidgrab"
         minSdk = 24
         targetSdk = 35
-        versionCode = 16
-        versionName = "3.6"
+        versionCode = 17
+        versionName = "3.7"
     }
 
     signingConfigs {
@@ -66,4 +66,5 @@ android.applicationVariants.all {
 dependencies {
     implementation("androidx.webkit:webkit:1.12.1")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303") // real JSON in local tests (Android's is a stub there)
 }

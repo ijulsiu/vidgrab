@@ -77,6 +77,8 @@ class BrowserActivity : Activity() {
         var loading = false
         var progress = 0
         var docStartScript = false
+        /** Asks sites for their desktop pages. */
+        var desktop = false
         /** Why the page failed to load, shown instead of a blank page; null when it loaded. */
         var error: String? = null
         /** Set while the tab's page hasn't been opened yet (restored, or opened behind). */
@@ -95,7 +97,9 @@ class BrowserActivity : Activity() {
         Prefs.init(this)
         DownloadStore.init(this)
         HistoryStore.init(this)
+        Bookmarks.init(this)
         setContentView(R.layout.activity_browser)
+        if (Prefs.addressBottom) moveBarToBottom()
         address = findViewById(R.id.address)
         tabsButton = findViewById(R.id.tabs_button)
         tabCount = findViewById(R.id.tab_count)
@@ -191,7 +195,7 @@ class BrowserActivity : Activity() {
         if (arr != null) for (i in 0 until arr.length()) {
             val t = arr.optJSONObject(i) ?: continue
             val u = t.optString("u")
-            tabs += Tab("", t.optString("t")).apply { if (u.startsWith("http")) { url = u; pending = u } }
+            tabs += Tab("", t.optString("t")).apply { desktop = t.optBoolean("d"); if (u.startsWith("http")) { url = u; pending = u } }
         }
         if (tabs.isEmpty()) tabs += Tab("", "")
         current = (o?.optInt("cur") ?: 0).coerceIn(0, tabs.lastIndex)
@@ -199,7 +203,7 @@ class BrowserActivity : Activity() {
 
     private fun saveTabs() {
         val arr = JSONArray()
-        tabs.forEach { arr.put(JSONObject().put("u", it.url).put("t", it.title)) }
+        tabs.forEach { arr.put(JSONObject().put("u", it.url).put("t", it.title).put("d", it.desktop)) }
         Prefs.tabs = JSONObject().put("cur", current).put("tabs", arr).toString()
     }
 
@@ -331,9 +335,11 @@ class BrowserActivity : Activity() {
             m.menu.add(Menu.NONE, 2, 2, if (tab.loading) "Stop loading" else "Reload")
             m.menu.add(Menu.NONE, 3, 3, "Copy link")
             m.menu.add(Menu.NONE, 4, 4, "Share link")
+            m.menu.add(Menu.NONE, 7, 5, if (Bookmarks.has(tab.url)) "Remove bookmark" else "Add bookmark")
+            m.menu.add(Menu.NONE, 8, 6, "Desktop site").apply { isCheckable = true; isChecked = tab.desktop }
         }
-        m.menu.add(Menu.NONE, 5, 5, "History")
-        m.menu.add(Menu.NONE, 6, 6, "Private DNS: ${PrivateDns.label()}")
+        m.menu.add(Menu.NONE, 5, 7, "History")
+        m.menu.add(Menu.NONE, 6, 8, "Private DNS: ${PrivateDns.label()}")
         m.setOnMenuItemClickListener { item ->
             when (item.itemId) {
                 1 -> newTab(null)
@@ -341,6 +347,12 @@ class BrowserActivity : Activity() {
                 3 -> copy(tab.url)
                 4 -> startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, tab.url), "Share link"))
                 5 -> openHistory()
+                7 -> {
+                    val t = tab
+                    if (Bookmarks.has(t.url)) { Bookmarks.remove(t.url); toast("Bookmark removed") }
+                    else { Bookmarks.add(t.url, t.web?.title?.takeIf { !it.startsWith("http") } ?: t.title); toast("Bookmarked. It's on the start page.") }
+                }
+                8 -> setDesktop(tab, !tab.desktop)
                 6 -> PrivateDns.choose(this) {
                     toast("Private DNS: ${PrivateDns.label()}")
                     tab.web?.reload()
@@ -427,8 +439,40 @@ class BrowserActivity : Activity() {
         })
     }
 
+    /** The start page's bookmarks, each with a button to remove it. */
+    private fun fillBookmarks() {
+        val list = findViewById<LinearLayout>(R.id.bookmarks)
+        list.removeAllViews()
+        val marks = Bookmarks.all()
+        findViewById<View>(R.id.bookmarks_title).visibility = if (marks.isEmpty()) View.GONE else View.VISIBLE
+        marks.forEach { v ->
+            val host = Uri.parse(v.url).host?.removePrefix("www.") ?: v.url
+            val name = v.title.ifBlank { host }
+            val row = LinearLayout(this).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                minimumHeight = dp(56)
+                setPadding(0, dp(6), 0, dp(6))
+                isClickable = true
+                isFocusable = true
+                setBackgroundResource(R.drawable.btn_text)
+                contentDescription = "$name, $host"
+                setOnClickListener { go(v.url) }
+            }
+            row.addView(monogram(host), LinearLayout.LayoutParams(dp(36), dp(36)))
+            row.addView(twoLines(name, host), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            row.addView(Button(this, null, 0, R.style.Btn_Text).apply {
+                text = "✕"
+                textSize = 16f
+                contentDescription = "Remove bookmark $name"
+                setOnClickListener { Bookmarks.remove(v.url); fillBookmarks() }
+            }, LinearLayout.LayoutParams(dp(48), dp(48)))
+            list.addView(row)
+        }
+    }
+
     /** The start page's "Recent" list: the last few different pages from history. */
     private fun fillRecent() {
+        fillBookmarks()
         recent.removeAllViews()
         val seen = HashSet<String>()
         val visits = HistoryStore.search("").filter { seen.add(it.url) }.take(5)
@@ -453,6 +497,35 @@ class BrowserActivity : Activity() {
     }
 
     /* ----------------------------- address -------------------------------- */
+
+    /** Switches a tab between the mobile and desktop versions of sites, then reloads it. */
+    private fun setDesktop(t: Tab, on: Boolean) {
+        t.desktop = on
+        val web = t.web ?: return
+        applyAgent(t, web)
+        web.settings.loadWithOverviewMode = true
+        web.settings.useWideViewPort = true
+        web.reload()
+        toast(if (on) "Asking for the desktop site" else "Back to the mobile site")
+    }
+
+    private var mobileAgent = ""
+
+    private fun applyAgent(t: Tab, web: WebView) {
+        if (mobileAgent.isEmpty()) mobileAgent = web.settings.userAgentString
+        web.settings.userAgentString = if (t.desktop) desktopAgent(mobileAgent) else mobileAgent
+    }
+
+    /** Moves the address bar and its progress line below the page (Settings > Address bar at the bottom). */
+    private fun moveBarToBottom() {
+        val bar = findViewById<View>(R.id.toolbar)
+        val progress = findViewById<View>(R.id.line)
+        val parent = bar.parent as ViewGroup
+        parent.removeView(progress)
+        parent.removeView(bar)
+        parent.addView(progress)
+        parent.addView(bar)
+    }
 
     /** A web address opens as is; anything else is searched for. Opens in the front tab. */
     private fun go(input: String) {
@@ -500,6 +573,7 @@ class BrowserActivity : Activity() {
         s.javaScriptCanOpenWindowsAutomatically = false
         // Same identity as the share panel, so sites see one browser and logins carry over.
         s.userAgentString = s.userAgentString.replace("; wv", "").replace(Regex("""Version/\S+ """), "")
+        applyAgent(t, web)
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
 
         web.addJavascriptInterface(Bridge(t), "VidGrab")
@@ -773,6 +847,12 @@ class BrowserActivity : Activity() {
         const val EXTRA_URL = "app.vidgrab.BROWSE_URL"
         private const val REQ_HISTORY = 7
         private const val SEARCH = "https://duckduckgo.com/?q="
+
+        /** A desktop Chrome identity with the same Chrome version as the phone's. */
+        fun desktopAgent(mobile: String): String {
+            val chrome = Regex("""Chrome/([\d.]+)""").find(mobile)?.groupValues?.get(1) ?: "131.0.0.0"
+            return "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/$chrome Safari/537.36"
+        }
 
         /** What the address box opens: a web address as typed (https added), anything else as a search. */
         fun addressFor(input: String): String? {

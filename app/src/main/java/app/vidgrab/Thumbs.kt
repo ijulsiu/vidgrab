@@ -86,7 +86,8 @@ object Thumbs {
         memory.get(e.id)?.let { return it }
         val f = file(ctx, e.id)
         var bmp = if (f.exists()) BitmapFactory.decodeFile(f.path) else null
-        if (bmp == null && e.status == DownloadStore.DONE && !e.spec.audioOnly) bmp = frame(ctx, e)?.also { save(f, it) }
+        if (bmp == null && e.status == DownloadStore.DONE && e.spec.photo) bmp = still(ctx, e)?.also { save(f, it) }
+        if (bmp == null && e.status == DownloadStore.DONE && !e.spec.audioOnly && !e.spec.photo) bmp = frame(ctx, e)?.also { save(f, it) }
         if (bmp == null && !e.spec.thumb.isNullOrBlank()) bmp = poster(e.spec)?.also { save(f, it) }
         bmp?.let { memory.put(e.id, it) }
         return bmp
@@ -94,7 +95,7 @@ object Thumbs {
 
     /** Length in ms, read once from the saved file. */
     fun duration(ctx: Context, e: DownloadStore.Entry): Long? {
-        if (e.status != DownloadStore.DONE) return null
+        if (e.status != DownloadStore.DONE || e.spec.photo) return null
         val p = prefs(ctx)
         val key = "d${e.id}"
         if (p.contains(key)) return p.getLong(key, 0).takeIf { it > 0 }
@@ -119,6 +120,12 @@ object Thumbs {
         // A second in, or a third of the way for short clips: the first frame is often black.
         val atUs = minOf(1_000_000L, len * 1000 / 3)
         runCatching { r.getFrameAtTime(atUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC) }.getOrNull()?.let { scale(it) }
+    }
+
+    /** A saved photo, shrunk for the grid. */
+    private fun still(ctx: Context, e: DownloadStore.Entry): Bitmap? {
+        val uri = e.savedUri?.takeIf { it.isNotEmpty() }?.let { Uri.parse(it) } ?: return null
+        return runCatching { ctx.contentResolver.openInputStream(uri)?.use { decode(it.readBytes()) } }.getOrNull()
     }
 
     fun poster(spec: JobSpec): Bitmap? = spec.thumb?.let { url ->
