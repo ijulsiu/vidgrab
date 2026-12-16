@@ -1,0 +1,8 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- play triangle -->
+    <path android:fillColor="#FFFFFF" android:pathData="M44,32 L70,48 L44,64 Z" />
+    <!-- download tray -->
+    <path android:fillColor="#FFFFFF" android:pathData="M36,70 h36 v6 h-36 z" />
+</vector>

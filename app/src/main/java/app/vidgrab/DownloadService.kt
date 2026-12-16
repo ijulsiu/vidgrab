@@ -1,0 +1,408 @@
+package app.vidgrab
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.media.MediaMuxer
+import android.net.ConnectivityManager
+import android.net.Uri
+import android.os.Build
+import android.os.IBinder
+import android.os.SystemClock
+import java.io.BufferedInputStream
+import java.io.File
+import java.io.IOException
+import java.util.Collections
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
+
+/** Foreground service: downloads one video at a time, saves it to shared storage, records history. */
+class DownloadService : Service() {
+
+    private val executor = Executors.newSingleThreadExecutor()
+    private val cancelled: MutableSet<Long> = Collections.synchronizedSet(HashSet())
+    private val queued = AtomicInteger(0)
+    @Volatile private var currentId = 0L
+    private lateinit var nm: NotificationManager
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        Prefs.init(this)
+        DownloadStore.init(this)
+        nm = getSystemService(NotificationManager::class.java)
+        if (Build.VERSION.SDK_INT >= 26) {
+            nm.createNotificationChannel(NotificationChannel(CHANNEL, "Downloads", NotificationManager.IMPORTANCE_LOW))
+        }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val id = intent?.getLongExtra(EXTRA_ID, 0L) ?: 0L
+        if (intent?.action == ACTION_CANCEL) {
+            val target = if (id != 0L) id else currentId
+            cancelled += target
+            DownloadStore.get(target)?.takeIf { it.status == DownloadStore.QUEUED }?.let {
+                DownloadStore.update(target, DownloadStore.CANCELLED, "Cancelled")
+            }
+            if (queued.get() == 0) stopSelf()
+            return START_NOT_STICKY
+        }
+        val fg = progressNotification("Starting download…", 0, 0, true)
+        if (Build.VERSION.SDK_INT >= 29) startForeground(FG_ID, fg, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        else startForeground(FG_ID, fg)
+        if (id == 0L || DownloadStore.get(id) == null) {
+            if (queued.get() == 0) stopSelf()
+            return START_NOT_STICKY
+        }
+        cancelled -= id
+        DownloadStore.update(id, DownloadStore.QUEUED, "Waiting in line", -1)
+        queued.incrementAndGet()
+        executor.execute { runJob(id) }
+        return START_NOT_STICKY
+    }
+
+    /* ----------------------------------------------------------------------- */
+
+    private fun runJob(id: Long) {
+        val entry = DownloadStore.get(id)
+        if (entry == null || id in cancelled) {
+            finishOne(); return
+        }
+        currentId = id
+        val spec = entry.spec
+        val isCancelled = { id in cancelled }
+        val name = sanitize(spec.title)
+        val tmpDir = File(getExternalFilesDir(null) ?: filesDir, "tmp").apply { mkdirs() }
+        val temps = mutableListOf<File>()
+        fun tmp(prefix: String) = File(tmpDir, "${prefix}_${System.nanoTime()}").also { temps += it }
+        var lastUpdate = 0L
+        fun progress(text: String, done: Long, total: Long) {
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastUpdate < 500 && done != total) return
+            lastUpdate = now
+            val pct = if (total > 0) (done * 100 / total).toInt().coerceIn(0, 100) else -1
+            val line = if (pct >= 0) "$text · $pct%" else text
+            nm.notify(FG_ID, progressNotification("$name\n$line", pct.coerceAtLeast(0), 100, pct < 0))
+            DownloadStore.update(id, detail = line, percent = pct)
+        }
+        val hlsProgress = { label: String -> HlsDownloader.Progress { d, t, b -> progress("$label${mb(b)} (part $d/$t)", d.toLong(), t.toLong()) } }
+
+        DebugLog.log("Job start: ${DebugLog.clean(spec.url)} audioOnly=${spec.audioOnly} dash=${spec.isDash} subs=${spec.subs.size}")
+        try {
+            waitForWifi(id, isCancelled)
+            DownloadStore.update(id, DownloadStore.RUNNING, "Connecting…", -1)
+            val http = Http(spec.headers)
+
+            // Subtitles first (small); they're saved next to the video in Download/VidGrab.
+            val subtitleFiles = if (spec.audioOnly) emptyList() else downloadSubtitles(http, spec, name)
+
+            var video: File? = null
+            var vType = Container.MP4
+            var audio: File? = null
+            var aType = Container.M4A
+            var saved: PendingFile? = null
+
+            if (spec.isDash || MediaUtil.isDash(spec.url)) {
+                val (xml, finalUrl) = http.text(spec.url)
+                val m = DashParser.parse(xml, finalUrl)
+                if (m.live) throw IOException("Live streams can't be downloaded")
+                if (m.protectedOnly) throw IOException("This video is DRM-protected, which isn't supported")
+                val v = m.videos.firstOrNull { it.id == spec.dashVideo } ?: m.videos.firstOrNull()
+                val a = m.audios.firstOrNull { it.id == spec.dashAudio } ?: m.audioFor(v)
+                DebugLog.log("DASH: video=${v?.id} ${v?.height}p audio=${a?.id}")
+                val dash = DashDownloader(http)
+                if (v != null && !spec.audioOnly) {
+                    video = tmp("v")
+                    video.outputStream().buffered().use { dash.download(v, it, hlsProgress("video "), isCancelled) }
+                    vType = if (v.ext == "webm") Container.WEBM else Container.MP4
+                }
+                if (a != null) {
+                    audio = tmp("a")
+                    audio.outputStream().buffered().use { dash.download(a, it, hlsProgress("sound "), isCancelled) }
+                    aType = if (a.ext == "webm") Container.WEBM else Container.M4A
+                }
+                if (video == null && audio == null) throw IOException("The manifest lists no usable streams")
+            } else {
+                val resp = http.open(spec.url)
+                val input = BufferedInputStream(resp.stream, 64 * 1024)
+                val head = peek(input, 1024)
+                val headText = String(head, Charsets.UTF_8)
+                when {
+                    HlsParser.isPlaylist(headText) || resp.contentType?.contains("mpegurl", true) == true -> {
+                        resp.close()
+                        DebugLog.log("HLS stream")
+                        val hls = HlsDownloader(http)
+                        if (!(spec.audioOnly && spec.audioUrl != null)) {
+                            video = tmp("v")
+                            vType = video.outputStream().buffered().use { hls.download(spec.url, it, hlsProgress(""), isCancelled) }
+                        }
+                        spec.audioUrl?.let { au ->
+                            audio = tmp("a")
+                            aType = audio!!.outputStream().buffered().use { hls.download(au, it, hlsProgress("sound "), isCancelled) }
+                        }
+                    }
+                    DashParser.isManifest(headText) -> {
+                        resp.close()
+                        throw IOException("This is a DASH stream: open the page again and tap Download")
+                    }
+                    spec.audioUrl == null && !spec.audioOnly -> {
+                        // Plain video file: straight into shared storage, resuming if the connection drops.
+                        val ext = guessExt(spec.url, resp.contentType)
+                        DebugLog.log("Direct file .$ext ${resp.length} bytes")
+                        val out = PendingFile.create(this, name, ext, mimeFor(ext))
+                        try {
+                            out.openStream().use { o ->
+                                downloadResumable(http, spec.url, o, { b -> progress(mb(b), b, resp.length) }, isCancelled, resp, input)
+                            }
+                        } catch (e: Exception) {
+                            out.abort(); throw e
+                        }
+                        saved = out
+                    }
+                    else -> {
+                        // Separate sound file (Instagram/Facebook), or sound-only from a normal file.
+                        video = tmp("v")
+                        video.outputStream().buffered().use { o ->
+                            downloadResumable(http, spec.url, o, { b -> progress("video ${mb(b)}", b, resp.length) }, isCancelled, resp, input)
+                        }
+                        spec.audioUrl?.let { au ->
+                            audio = tmp("a")
+                            audio!!.outputStream().buffered().use { o ->
+                                downloadResumable(http, au, o, { b -> progress("sound ${mb(b)}", b, -1) }, isCancelled)
+                            }
+                        }
+                        if (spec.audioOnly && audio != null) { video = null } // the sound file alone is enough
+                    }
+                }
+            }
+
+            if (saved == null) {
+                DownloadStore.update(id, detail = if (spec.audioOnly) "Extracting the sound…" else "Converting…", percent = -1)
+                nm.notify(FG_ID, progressNotification("$name\n${if (spec.audioOnly) "Extracting the sound…" else "Converting…"}", 0, 0, true))
+                saved = if (spec.audioOnly) finishAudio(name, video, audio, aType)
+                else finish(name, video!!, vType, audio, aType)
+            }
+            val uri = saved.commit()
+            DebugLog.log("Saved ${saved.displayName}")
+            if (Prefs.saveCaption && !spec.caption.isNullOrBlank()) saveCaption(saved.displayName.substringBeforeLast('.'), spec)
+            DownloadStore.update(id, DownloadStore.DONE, "Saved" + if (subtitleFiles.isNotEmpty()) " with ${subtitleFiles.size} subtitle file(s)" else "",
+                100, savedUri = uri?.toString() ?: "", savedName = saved.displayName)
+            notifyDone("Saved ${saved.displayName}", "Download/VidGrab", uri, id)
+        } catch (e: CancelledException) {
+            DownloadStore.update(id, DownloadStore.CANCELLED, "Cancelled", -1)
+            notifyDone("Download cancelled", name, null, id)
+        } catch (e: Exception) {
+            val msg = e.message ?: e.javaClass.simpleName
+            DebugLog.log("Job failed: ${e.javaClass.simpleName}: $msg")
+            DownloadStore.update(id, DownloadStore.FAILED, msg, -1)
+            notifyDone("Download failed", "$name: $msg", null, id)
+        } finally {
+            temps.forEach { it.delete() }
+            finishOne()
+        }
+    }
+
+    private fun finishOne() {
+        currentId = 0L
+        if (queued.decrementAndGet() <= 0) {
+            queued.set(0)
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+        }
+    }
+
+    private fun waitForWifi(id: Long, isCancelled: () -> Boolean) {
+        if (!Prefs.wifiOnly) return
+        val cm = getSystemService(ConnectivityManager::class.java)
+        var told = false
+        while (cm.isActiveNetworkMetered || cm.activeNetwork == null) {
+            if (isCancelled()) throw CancelledException()
+            if (!told) {
+                DownloadStore.update(id, DownloadStore.WAITING, "Waiting for Wi-Fi (see Settings)", -1)
+                nm.notify(FG_ID, progressNotification("Waiting for Wi-Fi…", 0, 0, true))
+                told = true
+            }
+            Thread.sleep(5000)
+        }
+    }
+
+    /** The post's text, with where it came from, as a .txt beside the video. */
+    private fun saveCaption(base: String, spec: JobSpec) {
+        runCatching {
+            val date = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+            val text = "${spec.caption}\n\n—\n${spec.title}\nSource: ${spec.pageUrl}\nSaved: $date\n"
+            val f = PendingFile.create(this, base, "txt", "text/plain")
+            f.openStream().use { it.write(text.toByteArray()) }
+            f.commit()
+            DebugLog.log("Caption saved: ${f.displayName} (${spec.caption!!.length} chars)")
+        }.onFailure { DebugLog.log("Caption not saved: ${it.message}") }
+    }
+
+    /** Fetches each subtitle track, converts it to .srt and saves it beside the video. */
+    private fun downloadSubtitles(http: Http, spec: JobSpec, name: String): List<String> {
+        val saved = ArrayList<String>()
+        val usedLangs = HashSet<String>()
+        for (sub in spec.subs.take(6)) {
+            runCatching {
+                val parts = if (sub.hls) {
+                    val (text, finalUrl) = http.text(sub.url)
+                    val pl = HlsParser.parse(text, finalUrl) as? Playlist.Media ?: return@runCatching
+                    pl.segments.map { http.bytes(it.uri).toString(Charsets.UTF_8) }
+                } else {
+                    listOf(http.bytes(sub.url).toString(Charsets.UTF_8))
+                }
+                val cues = Subtitles.merge(parts)
+                if (cues.isEmpty()) return@runCatching
+                var lang = sanitize(sub.lang ?: "sub").take(12)
+                if (!usedLangs.add(lang)) lang += usedLangs.size
+                val f = PendingFile.create(this, "$name.$lang", "srt", "application/x-subrip")
+                f.openStream().use { it.write(Subtitles.toSrt(cues).toByteArray()) }
+                f.commit()
+                saved += f.displayName
+                DebugLog.log("Subtitles saved: ${f.displayName} (${cues.size} lines)")
+            }.onFailure { DebugLog.log("Subtitles failed (${sub.lang}): ${it.message}") }
+        }
+        return saved
+    }
+
+    /** Turns the downloaded pieces into the friendliest file possible: MP4 (or WebM) with sound. */
+    private fun finish(name: String, video: File, vType: Container, audio: File?, aType: Container): PendingFile {
+        val needsMux = audio != null || vType == Container.TS
+        if (needsMux) {
+            var out: PendingFile? = null
+            val inputs = listOfNotNull(video.absolutePath, audio?.absolutePath)
+            val fmt = Remuxer.mux(inputs, { f ->
+                val webm = f == MediaMuxer.OutputFormat.MUXER_OUTPUT_WEBM
+                PendingFile.create(this, name, if (webm) "webm" else "mp4", if (webm) "video/webm" else "video/mp4")
+                    .also { out = it }.newMuxer(f)
+            })
+            if (fmt != null) return out!!
+            out?.abort()
+        }
+        // Couldn't convert: keep the original stream(s) as they are.
+        if (audio != null) copyToShared("$name (sound)", audio, aType.ext, aType.mime).commit()
+        return copyToShared(name, video, vType.ext, vType.mime)
+    }
+
+    private fun finishAudio(name: String, video: File?, audio: File?, aType: Container): PendingFile {
+        val src = audio ?: video ?: throw IOException("Nothing was downloaded")
+        var out: PendingFile? = null
+        val fmt = Remuxer.mux(listOf(src.absolutePath), { f ->
+            val webm = f == MediaMuxer.OutputFormat.MUXER_OUTPUT_WEBM
+            PendingFile.create(this, name, if (webm) "weba" else "m4a", if (webm) "audio/webm" else "audio/mp4")
+                .also { out = it }.newMuxer(f)
+        }, keepVideo = false)
+        if (fmt != null) return out!!
+        out?.abort()
+        if (audio != null) return copyToShared(name, audio, aType.ext, aType.mime)
+        throw IOException("Couldn't extract the sound from this video")
+    }
+
+    private fun copyToShared(name: String, src: File, ext: String, mime: String): PendingFile {
+        val f = PendingFile.create(this, name, ext, mime)
+        try {
+            f.openStream().use { o -> src.inputStream().use { it.copyTo(o, 256 * 1024) } }
+        } catch (e: IOException) {
+            f.abort(); throw e
+        }
+        return f
+    }
+
+    /* ----------------------------- notifications --------------------------- */
+
+    private fun notifyDone(title: String, text: String, uri: Uri?, id: Long) {
+        val b = builder().setContentTitle(title).setContentText(text)
+            .setSmallIcon(android.R.drawable.stat_sys_download_done).setAutoCancel(true)
+        val tap = if (uri != null) Intent(Intent.ACTION_VIEW).setDataAndType(uri, contentResolver.getType(uri) ?: "video/*")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        else Intent(this, DownloadsActivity::class.java)
+        b.setContentIntent(PendingIntent.getActivity(this, id.toInt(), tap, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+        nm.notify(nextId.incrementAndGet(), b.build())
+    }
+
+    private fun builder(): Notification.Builder =
+        if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CHANNEL) else @Suppress("DEPRECATION") Notification.Builder(this)
+
+    private fun progressNotification(text: String, progress: Int, max: Int, indeterminate: Boolean): Notification {
+        val cancel = PendingIntent.getService(
+            this, 1, Intent(this, DownloadService::class.java).setAction(ACTION_CANCEL),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val open = PendingIntent.getActivity(this, 0, Intent(this, DownloadsActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        val more = if (queued.get() > 1) " (+${queued.get() - 1} waiting)" else ""
+        return builder()
+            .setContentTitle("Downloading video$more")
+            .setContentText(text.substringAfter('\n'))
+            .setStyle(Notification.BigTextStyle().bigText(text))
+            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setProgress(max, progress, indeterminate)
+            .setContentIntent(open)
+            .addAction(Notification.Action.Builder(null, "Cancel", cancel).build())
+            .build()
+    }
+
+    override fun onDestroy() {
+        executor.shutdownNow()
+        super.onDestroy()
+    }
+
+    companion object {
+        private const val CHANNEL = "downloads"
+        private const val FG_ID = 1
+        private val nextId = AtomicInteger(100)
+
+        const val ACTION_CANCEL = "app.vidgrab.CANCEL"
+        const val EXTRA_ID = "id"
+
+        /** Records the job in the history and starts it. */
+        fun enqueue(ctx: Context, spec: JobSpec): Long {
+            DownloadStore.init(ctx)
+            val e = DownloadStore.add(spec)
+            start(ctx, e.id)
+            return e.id
+        }
+
+        fun start(ctx: Context, id: Long) {
+            val i = Intent(ctx, DownloadService::class.java).putExtra(EXTRA_ID, id)
+            if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i) else ctx.startService(i)
+        }
+
+        fun cancel(ctx: Context, id: Long) {
+            ctx.startService(Intent(ctx, DownloadService::class.java).setAction(ACTION_CANCEL).putExtra(EXTRA_ID, id))
+        }
+
+        fun sanitize(s: String): String {
+            val clean = s.replace(Regex("""[\\/:*?"<>|\p{Cntrl}]"""), " ").replace(Regex("\\s+"), " ").trim().trim('.')
+            return clean.take(80).ifEmpty { "video" }
+        }
+
+        fun guessExt(url: String, contentType: String?): String {
+            val path = Uri.parse(url).lastPathSegment?.lowercase().orEmpty()
+            listOf("mp4", "webm", "mkv", "mov", "m4v").firstOrNull { path.endsWith(".$it") }?.let { return it }
+            val ct = contentType?.lowercase().orEmpty()
+            return when {
+                "webm" in ct -> "webm"
+                "matroska" in ct -> "mkv"
+                "quicktime" in ct -> "mov"
+                else -> "mp4"
+            }
+        }
+
+        fun mimeFor(ext: String) = when (ext) {
+            "webm" -> "video/webm"
+            "mkv" -> "video/x-matroska"
+            "mov" -> "video/quicktime"
+            else -> "video/mp4"
+        }
+
+        private fun mb(bytes: Long) = String.format(java.util.Locale.US, "%.1f MB", bytes / 1_048_576.0)
+    }
+}

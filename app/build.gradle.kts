@@ -1,0 +1,69 @@
+import java.util.Properties
+
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+}
+
+// Release signing: signing/keystore.properties locally, or VIDGRAB_* environment variables on CI.
+// Without either, release builds fall back to the debug key (fine for trying things, not for updates).
+val signingProps = Properties().apply {
+    val f = rootProject.file("signing/keystore.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+fun signingValue(prop: String, env: String): String? = signingProps.getProperty(prop) ?: System.getenv(env)
+val releaseStoreFile = signingValue("storeFile", "VIDGRAB_KEYSTORE")?.let { rootProject.file(it) }
+
+android {
+    namespace = "app.vidgrab"
+    compileSdk = 35
+
+    defaultConfig {
+        applicationId = "app.vidgrab"
+        minSdk = 24
+        targetSdk = 35
+        versionCode = 9
+        versionName = "2.4"
+    }
+
+    signingConfigs {
+        create("release") {
+            if (releaseStoreFile != null && releaseStoreFile.exists()) {
+                storeFile = releaseStoreFile
+                storePassword = signingValue("storePassword", "VIDGRAB_KEYSTORE_PASSWORD")
+                keyAlias = signingValue("keyAlias", "VIDGRAB_KEY_ALIAS")
+                keyPassword = signingValue("keyPassword", "VIDGRAB_KEY_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            signingConfig = if (releaseStoreFile?.exists() == true) signingConfigs.getByName("release")
+            else signingConfigs.getByName("debug")
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    kotlinOptions {
+        jvmTarget = "17"
+    }
+}
+
+// Name the APK after the app version, e.g. VidGrab-2.1.apk.
+android.applicationVariants.all {
+    val version = versionName
+    outputs.all {
+        (this as com.android.build.gradle.internal.api.BaseVariantOutputImpl).outputFileName =
+            if (buildType.name == "release") "VidGrab-$version.apk" else "VidGrab-$version-${buildType.name}.apk"
+    }
+}
+
+dependencies {
+    implementation("androidx.webkit:webkit:1.12.1")
+    testImplementation("junit:junit:4.13.2")
+}

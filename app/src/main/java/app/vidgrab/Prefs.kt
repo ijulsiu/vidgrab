@@ -1,0 +1,66 @@
+package app.vidgrab
+
+import android.content.Context
+import android.content.SharedPreferences
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/** User settings. */
+object Prefs {
+    private lateinit var sp: SharedPreferences
+
+    fun init(ctx: Context) {
+        if (!::sp.isInitialized) sp = ctx.applicationContext.getSharedPreferences("settings", Context.MODE_PRIVATE)
+    }
+
+    const val Q_ASK = "ask"
+    const val Q_BEST = "best"
+    const val Q_720 = "720"
+    const val Q_SMALLEST = "smallest"
+
+    const val N_TITLE = "title"
+    const val N_TITLE_DATE = "title_date"
+    const val N_CODE = "code"
+
+    var quality: String
+        get() = sp.getString("quality", Q_ASK) ?: Q_ASK
+        set(v) = sp.edit().putString("quality", v).apply()
+
+    var wifiOnly: Boolean
+        get() = sp.getBoolean("wifi_only", false)
+        set(v) = sp.edit().putBoolean("wifi_only", v).apply()
+
+    var subtitles: Boolean
+        get() = sp.getBoolean("subtitles", true)
+        set(v) = sp.edit().putBoolean("subtitles", v).apply()
+
+    var saveCaption: Boolean
+        get() = sp.getBoolean("save_caption", true)
+        set(v) = sp.edit().putBoolean("save_caption", v).apply()
+
+    var naming: String
+        get() = sp.getString("naming", N_TITLE) ?: N_TITLE
+        set(v) = sp.edit().putString("naming", v).apply()
+
+    /**
+     * Picks an option per the quality setting. [heights] are sorted best first.
+     * Returns null when the user wants to be asked.
+     */
+    fun pick(heights: List<Int>, forSound: Boolean = false): Int? {
+        if (heights.isEmpty()) return null
+        if (forSound) return heights.lastIndex // sound only: the smallest stream carries the same sound
+        return when (quality) {
+            Q_BEST -> 0
+            Q_SMALLEST -> heights.lastIndex
+            Q_720 -> heights.indexOfFirst { it in 1..720 }.takeIf { it >= 0 } ?: heights.lastIndex
+            else -> if (heights.size == 1) 0 else null
+        }
+    }
+
+    fun fileName(title: String, linkCode: String): String = when (naming) {
+        N_CODE -> linkCode
+        N_TITLE_DATE -> "$title ${SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())}"
+        else -> title
+    }
+}
