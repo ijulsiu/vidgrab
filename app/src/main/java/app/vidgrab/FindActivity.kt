@@ -157,6 +157,11 @@ class FindActivity : Activity() {
         handleIntent(intent)
     }
 
+    override fun onPause() {
+        CookieManager.getInstance().flush()
+        super.onPause()
+    }
+
     override fun onDestroy() {
         main.removeCallbacksAndMessages(null)
         web.destroy()
@@ -378,6 +383,7 @@ class FindActivity : Activity() {
             }
 
             override fun onPageFinished(view: WebView, url: String) {
+                CookieManager.getInstance().flush() // keep a login made in "Open full page to log in"
                 if (!docStartScript) view.evaluateJavascript(SNIFF_JS, null)
                 view.evaluateJavascript(PLAY_JS, null)
                 main.postDelayed({ web.evaluateJavascript(PLAY_JS, null) }, 2500)

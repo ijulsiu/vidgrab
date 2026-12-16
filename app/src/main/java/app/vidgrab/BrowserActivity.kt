@@ -54,6 +54,9 @@ class BrowserActivity : Activity() {
     private lateinit var tabsButton: View
     private lateinit var tabCount: TextView
     private lateinit var more: Button
+    private lateinit var reload: Button
+    private lateinit var percent: TextView
+    private lateinit var pageError: View
     private lateinit var line: ProgressBar
     private lateinit var container: FrameLayout
     private lateinit var start: View
@@ -74,6 +77,8 @@ class BrowserActivity : Activity() {
         var loading = false
         var progress = 0
         var docStartScript = false
+        /** Why the page failed to load, shown instead of a blank page; null when it loaded. */
+        var error: String? = null
         /** Set while the tab's page hasn't been opened yet (restored, or opened behind). */
         var pending: String? = null
     }
@@ -95,6 +100,9 @@ class BrowserActivity : Activity() {
         tabsButton = findViewById(R.id.tabs_button)
         tabCount = findViewById(R.id.tab_count)
         more = findViewById(R.id.more)
+        reload = findViewById(R.id.reload)
+        percent = findViewById(R.id.percent)
+        pageError = findViewById(R.id.page_error)
         line = findViewById(R.id.line)
         container = findViewById(R.id.web_container)
         start = findViewById(R.id.start)
@@ -109,6 +117,8 @@ class BrowserActivity : Activity() {
         address.setOnFocusChangeListener { _, has -> if (!has) showAddress() else if (tab.url.isNotEmpty()) address.setText(tab.url) }
         tabsButton.setOnClickListener { showTabs(true) }
         more.setOnClickListener { showMenu() }
+        reload.setOnClickListener { reloadOrStop() }
+        findViewById<Button>(R.id.page_error_retry).setOnClickListener { reloadOrStop() }
         save.setOnClickListener { handOff() }
         findViewById<Button>(R.id.new_tab).setOnClickListener { showTabs(false); newTab(null) }
         findViewById<Button>(R.id.tabs_done).setOnClickListener { showTabs(false) }
@@ -132,6 +142,7 @@ class BrowserActivity : Activity() {
     override fun onPause() {
         tabs.forEach { it.web?.onPause() }
         saveTabs()
+        CookieManager.getInstance().flush() // keep site logins even if Android closes the app
         super.onPause()
     }
 
@@ -153,7 +164,11 @@ class BrowserActivity : Activity() {
         when {
             customView != null -> exitFullscreen()
             tabsPanel.visibility == View.VISIBLE -> showTabs(false)
-            web != null && container.visibility == View.VISIBLE && web.canGoBack() -> web.goBack()
+            web != null && container.visibility == View.VISIBLE && web.canGoBack() -> {
+                tab.error = null
+                showError(tab)
+                web.goBack()
+            }
             else -> @Suppress("DEPRECATION") super.onBackPressed()
         }
     }
@@ -236,8 +251,10 @@ class BrowserActivity : Activity() {
         start.visibility = if (blank) View.VISIBLE else View.GONE
         if (blank) fillRecent()
         if (!address.hasFocus()) showAddress()
+        reload.visibility = if (blank) View.GONE else View.VISIBLE
+        showError(t)
         setLoading(t.loading)
-        line.progress = t.progress
+        showProgress(t.progress)
         updateTabCount()
         updateSaveBar()
     }
@@ -246,6 +263,11 @@ class BrowserActivity : Activity() {
         val u = t.pending ?: return
         if (!dnsReady) return
         t.pending = null
+        t.error = null
+        // Show progress from the tap, not from when the page starts answering, so a slow site never looks frozen.
+        t.loading = true
+        t.progress = 5
+        if (t === tab) { setLoading(true); showProgress(5); showError(t) }
         webFor(t).loadUrl(u)
     }
 
@@ -315,7 +337,7 @@ class BrowserActivity : Activity() {
         m.setOnMenuItemClickListener { item ->
             when (item.itemId) {
                 1 -> newTab(null)
-                2 -> tab.web?.let { if (tab.loading) it.stopLoading() else it.reload() }
+                2 -> reloadOrStop()
                 3 -> copy(tab.url)
                 4 -> startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, tab.url), "Share link"))
                 5 -> openHistory()
@@ -515,6 +537,7 @@ class BrowserActivity : Activity() {
                     DebugLog.log("Browser blocked a jump to ${url.host}")
                     return true
                 }
+                if (request.isForMainFrame && t.error != null) { t.error = null; if (t === tab) showError(t) }
                 return false
             }
 
@@ -530,7 +553,15 @@ class BrowserActivity : Activity() {
                 if (t === tab) setLoading(true)
             }
 
+            override fun onReceivedError(view: WebView, request: WebResourceRequest, error: android.webkit.WebResourceError) {
+                if (!request.isForMainFrame) return
+                t.error = errorText(error.errorCode, error.description?.toString().orEmpty(), request.url.host.orEmpty())
+                if (t === tab) showError(t)
+            }
+
             override fun onPageFinished(view: WebView, url: String) {
+                // Write cookies now, so a login you just finished survives the app being closed.
+                CookieManager.getInstance().flush()
                 t.loading = false
                 if (t === tab) setLoading(false)
                 if (!t.docStartScript) view.evaluateJavascript(FindActivity.SNIFF_JS, null)
@@ -549,8 +580,8 @@ class BrowserActivity : Activity() {
         }
         web.webChromeClient = object : WebChromeClient() {
             override fun onProgressChanged(view: WebView, newProgress: Int) {
-                t.progress = newProgress
-                if (t === tab) line.setProgress(newProgress, true)
+                t.progress = maxOf(newProgress, 5)
+                if (t === tab) showProgress(t.progress)
             }
 
             override fun onReceivedTitle(view: WebView, title: String?) {
@@ -607,7 +638,7 @@ class BrowserActivity : Activity() {
     /** The Save bar slides up when the page plays a video, so the new action gets noticed without a pop-up. */
     private fun updateSaveBar() {
         val any = synchronized(tab.found) { tab.found.isNotEmpty() }
-        val show = any && customView == null && container.visibility == View.VISIBLE
+        val show = any && customView == null && container.visibility == View.VISIBLE && pageError.visibility != View.VISIBLE
         if (show == (saveBar.visibility == View.VISIBLE)) return
         saveBar.animate().cancel()
         saveBar.translationY = 0f
@@ -622,6 +653,55 @@ class BrowserActivity : Activity() {
 
     private fun setLoading(on: Boolean) {
         line.visibility = if (on) View.VISIBLE else View.INVISIBLE
+        percent.visibility = if (on) View.VISIBLE else View.GONE
+        // While loading the button stops; otherwise it reloads.
+        reload.text = if (on) "✕" else "↻"
+        reload.contentDescription = if (on) "Stop loading" else "Reload page"
+    }
+
+    private fun showProgress(p: Int) {
+        line.setProgress(p, true)
+        percent.text = "$p%"
+    }
+
+    private fun reloadOrStop() {
+        val t = tab
+        val web = t.web
+        when {
+            web == null -> loadPending(t)
+            t.loading -> { web.stopLoading(); t.loading = false; setLoading(false) }
+            else -> {
+                t.error = null
+                showError(t)
+                t.loading = true
+                setLoading(true)
+                showProgress(5)
+                // After a failed first load there's nothing to reload: open the address again.
+                if (web.url.isNullOrEmpty() || web.url == "about:blank") web.loadUrl(t.url) else web.reload()
+            }
+        }
+    }
+
+    private fun showError(t: Tab) {
+        val msg = t.error
+        pageError.visibility = if (msg != null && container.visibility == View.VISIBLE) View.VISIBLE else View.GONE
+        if (msg != null) findViewById<TextView>(R.id.page_error_text).text = msg
+        updateSaveBar()
+    }
+
+    /** A plain reason for a page that didn't load. */
+    private fun errorText(code: Int, description: String, host: String): String {
+        val dns = PrivateDns.endpoint() != null
+        val site = host.removePrefix("www.").ifEmpty { "the site" }
+        return when {
+            dns && (description.contains("TUNNEL") || description.contains("PROXY")) ->
+                "Private DNS (${PrivateDns.label()}) couldn't reach $site. Check your connection, or try another provider in the ⋮ menu."
+            code == WebViewClient.ERROR_HOST_LOOKUP -> "Couldn't find $site. Check the address and your internet connection."
+            code == WebViewClient.ERROR_TIMEOUT -> "$site took too long to answer."
+            code == WebViewClient.ERROR_CONNECT -> "Couldn't connect to $site. The site may be down, or your network may block it."
+            code == WebViewClient.ERROR_FAILED_SSL_HANDSHAKE -> "$site's secure connection failed, so VidGrab didn't open it."
+            else -> "Couldn't open $site. ${description.removePrefix("net::")}".trim()
+        }
     }
 
     /* ------------------------------ save ---------------------------------- */

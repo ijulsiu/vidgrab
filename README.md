@@ -25,6 +25,12 @@ that play plain MP4 or HLS video in the browser.
 - **Settings** has the default quality, Wi-Fi only, captions, subtitles, file names, and **Show debug info** for
   reporting a site that doesn't work (no cookies or passwords in it).
 
+## What's in 3.5
+- Browse's address bar has a reload button (it stops loading while a page loads) and shows load progress in
+  numbers next to the red line, from the moment you open an address.
+- A page that can't be reached says why, with **Try again**, instead of staying blank.
+- Site logins are written to storage right after each page loads, so you stay signed in even if Android closes the app.
+
 ## What's in 3.4
 - **Tabs** in Browse: the box with a number next to the address opens your tabs. Long-press a link for
   **Open in new tab** or **Copy link**. Tabs stay open between visits.
