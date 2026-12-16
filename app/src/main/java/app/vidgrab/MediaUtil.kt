@@ -176,10 +176,17 @@ object MediaUtil {
         var s = raw?.trim() ?: return null
         IG_META.matchEntire(s)?.let { s = it.groupValues[1] }
         TT_META.matchEntire(s)?.let { s = it.groupValues[1] }
-        s = s.replace("\r\n", "\n").replace(Regex("\n{3,}"), "\n\n").trim()
+        s = s.replace("\r\n", "\n")
+        // The page's own "See more" / "more" buttons, picked up with the text on screen.
+        s = s.lines().filterNot { FOLD_BUTTON.matches(it.trim()) }.joinToString("\n")
+        s = s.replace(TRAILING_MORE, "")
+        s = s.replace(Regex("\n{3,}"), "\n\n").trim()
         if (s.length < 2) return null
         return s.take(5000)
     }
+
+    private val FOLD_BUTTON = Regex("""(?i)(see|show|read)?\s*(more|less)|…\s*more|\.\.\.\s*more""")
+    private val TRAILING_MORE = Regex("""(?i)(…|\.\.\.)\s*(see |read )?more$""")
 
     private fun pathOf(u: String): String = u.substringAfter("://").substringAfter('/', "").substringBefore('?').substringBefore('#')
 

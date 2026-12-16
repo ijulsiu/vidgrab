@@ -53,6 +53,7 @@ class FindActivity : Activity() {
     private lateinit var details: ScrollView
     private lateinit var titleView: TextView
     private lateinit var captionView: TextView
+    private lateinit var copyCaption: Button
     private lateinit var status: TextView
     private lateinit var choicesScroll: HorizontalScrollView
     private lateinit var choices: LinearLayout
@@ -133,6 +134,13 @@ class FindActivity : Activity() {
         details = findViewById(R.id.details)
         titleView = findViewById(R.id.title)
         captionView = findViewById(R.id.caption)
+        copyCaption = findViewById(R.id.copy_caption)
+        copyCaption.setOnClickListener { caption?.let { copyText(it) } }
+        captionView.setOnClickListener {
+            val open = captionView.maxLines == 3
+            captionView.maxLines = if (open) Int.MAX_VALUE else 3
+            captionView.contentDescription = null
+        }
         status = findViewById(R.id.status)
         choicesScroll = findViewById(R.id.choices_scroll)
         choices = findViewById(R.id.choices)
@@ -228,7 +236,7 @@ class FindActivity : Activity() {
         titleView.visibility = View.VISIBLE
         caption = if (!MediaUtil.hasCaptions(Uri.parse(pageUrl).host.orEmpty())) null
             else MediaUtil.cleanCaption(o.optString("caption")) ?: MediaUtil.captionFromTitle(pageTitle)
-        caption?.let { captionView.text = it; captionView.visibility = View.VISIBLE }
+        showCaption()
         val cover = o.optString("poster").takeIf { it.startsWith("http") }
         if (cover == null) slot.visibility = View.GONE else showPoster(cover, pageBehind = false)
         val items = o.optJSONArray("items") ?: org.json.JSONArray()
@@ -288,6 +296,20 @@ class FindActivity : Activity() {
         showPage.text = if (show) "Show page" else "Show cover"
     }
 
+    private fun showCaption() {
+        val c = caption ?: return
+        captionView.text = c
+        captionView.visibility = View.VISIBLE
+        copyCaption.visibility = View.VISIBLE
+    }
+
+    private fun copyText(text: String) {
+        getSystemService(android.content.ClipboardManager::class.java)
+            .setPrimaryClip(android.content.ClipData.newPlainText("Caption", text))
+        // Android 13+ shows its own "Copied" notice.
+        if (android.os.Build.VERSION.SDK_INT < 33) Toast.makeText(this, "Caption copied", Toast.LENGTH_SHORT).show()
+    }
+
     /** Title, caption, and cover image from the page: read once the video is found. */
     private fun readPageInfo() {
         if (infoAsked) return
@@ -299,7 +321,7 @@ class FindActivity : Activity() {
             web.evaluateJavascript(CAPTION_JS) { json ->
                 val raw = runCatching { org.json.JSONArray("[$json]").optString(0) }.getOrNull()
                 caption = MediaUtil.cleanCaption(raw) ?: MediaUtil.captionFromTitle(pageTitle)
-                caption?.let { captionView.text = it; captionView.visibility = View.VISIBLE }
+                showCaption()
             }
         }
         web.evaluateJavascript(POSTER_JS) { json ->
@@ -981,6 +1003,19 @@ class FindActivity : Activity() {
               try {
                 var sp = document.querySelector('shreddit-post');
                 if (sp) { var pt = sp.getAttribute('post-title') || ''; var body = t('shreddit-post [slot="text-body"]'); if (pt || body) return (pt + (body ? '\n\n' + body : '')).trim(); }
+              } catch(x) {}
+              // TikTok: the full caption from the page's embedded data (the text on screen is cut short).
+              var id = (location.pathname.match(/\/video\/(\d+)/) || [])[1];
+              try {
+                var u = document.getElementById('__UNIVERSAL_DATA_FOR_REHYDRATION__');
+                if (u) {
+                  var it = JSON.parse(u.textContent).__DEFAULT_SCOPE__['webapp.video-detail'].itemInfo.itemStruct;
+                  if (it && it.desc && (!id || it.id == id)) return it.desc;
+                }
+              } catch(x) {}
+              try {
+                var g = document.getElementById('SIGI_STATE');
+                if (g && id) { var im = JSON.parse(g.textContent).ItemModule || {}; if (im[id] && im[id].desc) return im[id].desc; }
               } catch(x) {}
               return t('[data-e2e="browse-video-desc"]') || t('[data-e2e="video-desc"]') || t('article [data-testid="tweetText"]') ||
                      m('meta[property="og:description"]') || m('meta[name="twitter:description"]') || m('meta[name="description"]') || '';

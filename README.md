@@ -25,6 +25,12 @@ that play plain MP4 or HLS video in the browser.
 - **Settings** has the default quality, Wi-Fi only, captions, subtitles, file names, and **Show debug info** for
   reporting a site that doesn't work (no cookies or passwords in it).
 
+## What's in 3.6
+- **Copy caption** button in the share panel copies the whole caption. Tap the caption to read all of it.
+  Saved videos' ⋮ menu also has **Copy caption**.
+- TikTok captions are read in full from the page's data, not the shortened text on screen, and the
+  page's "See more" / "more" buttons no longer end up in captions.
+
 ## What's in 3.5
 - Browse's address bar has a reload button (it stops loading while a page loads) and shows load progress in
   numbers next to the red line, from the moment you open an address.

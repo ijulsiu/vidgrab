@@ -109,3 +109,17 @@ class MonogramTest {
         assertEquals("+", Ui.monogram(""))
     }
 }
+
+class CaptionCleanTest {
+    @Test
+    fun dropsThePagesSeeMoreButtons() {
+        assertEquals(
+            "FALAFEL written recipe below\nThis is the best falafel recipe",
+            MediaUtil.cleanCaption("See more\nFALAFEL written recipe below\nThis is the best falafel recipe"),
+        )
+        assertEquals("Long caption text", MediaUtil.cleanCaption("Long caption text... more"))
+        assertEquals("Long caption text", MediaUtil.cleanCaption("Long caption text\nSee less"))
+        // Words inside a sentence stay.
+        assertEquals("I want more falafel", MediaUtil.cleanCaption("I want more falafel"))
+    }
+}

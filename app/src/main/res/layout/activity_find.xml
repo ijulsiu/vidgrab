@@ -137,14 +137,32 @@
                     android:visibility="gone"
                     tools:text="Sunset over the harbour" />
 
+                <!-- Tap to show the whole caption; tap again to fold it. -->
                 <TextView
                     android:id="@+id/caption"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
+                    android:background="@drawable/btn_text"
+                    android:clickable="true"
                     android:ellipsize="end"
-                    android:maxLines="2"
+                    android:focusable="true"
+                    android:lineSpacingMultiplier="1.1"
+                    android:maxLines="3"
+                    android:paddingTop="4dp"
+                    android:paddingBottom="4dp"
                     android:textColor="@color/text_dim"
+                    android:textSize="14sp"
+                    android:visibility="gone" />
+
+                <Button
+                    android:id="@+id/copy_caption"
+                    style="@style/Btn.Plain"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:minHeight="44dp"
+                    android:text="Copy caption"
                     android:textSize="14sp"
                     android:visibility="gone" />
 

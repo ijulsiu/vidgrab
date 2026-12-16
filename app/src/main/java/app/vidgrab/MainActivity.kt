@@ -152,7 +152,10 @@ class MainActivity : Activity() {
             e.status == DownloadStore.DONE && uri != null -> {
                 items += "Open" to { openFile(uri) }
                 items += "Share" to { share(uri, e.spec.caption) }
-                if (!e.spec.caption.isNullOrBlank()) items += "Caption" to { showCaption(e.spec.caption) }
+                if (!e.spec.caption.isNullOrBlank()) {
+                    items += "Copy caption" to { copyCaption(e.spec.caption) }
+                    items += "Show caption" to { showCaption(e.spec.caption) }
+                }
                 items += "Delete video" to { delete(e, uri) }
                 items += "Remove from list" to { forget(e) }
             }
@@ -183,6 +186,11 @@ class MainActivity : Activity() {
         val send = Intent(Intent.ACTION_SEND).setType(type).putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         if (!caption.isNullOrBlank()) send.putExtra(Intent.EXTRA_TEXT, caption)
         startActivity(Intent.createChooser(send, "Share video"))
+    }
+
+    private fun copyCaption(caption: String) {
+        getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Caption", caption))
+        if (Build.VERSION.SDK_INT < 33) toast("Caption copied") // Android 13+ shows its own notice
     }
 
     private fun showCaption(caption: String) {
