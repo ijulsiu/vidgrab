@@ -51,6 +51,7 @@ object Ui {
             "facebook.com" -> "Facebook"
             "threads.com" -> "Threads"
             "reddit.com" -> "Reddit"
+            "pornhub.com" -> "Pornhub"
             else -> if (host.contains("vidara")) "vidara" else s.removePrefix("www.")
         }
     }

@@ -1,6 +1,6 @@
 # VidGrab: save videos on Android
 
-A small Android app (Android 7.0+) that downloads videos from vidara.so, DoodStream, TikTok, Instagram, Facebook, X (Twitter), Threads, Reddit and other sites
+A small Android app (Android 7.0+) that downloads videos from vidara.so, DoodStream, TikTok, Instagram, Facebook, X (Twitter), Threads, Reddit, Pornhub and other sites
 that play plain MP4 or HLS video in the browser.
 
 ## Install
@@ -24,6 +24,11 @@ that play plain MP4 or HLS video in the browser.
 - Everything is saved to **Download/VidGrab** (videos, sound files, captions and subtitles). Videos also show up in your gallery.
 - **Settings** has the default quality, Wi-Fi only, captions, subtitles, file names, and **Show debug info** for
   reporting a site that doesn't work (no cookies or passwords in it).
+
+## What's in 3.2
+- **Pornhub**: its regional domains and video servers count as one site, titles drop "- Pornhub.com",
+  and its site description isn't saved as a caption. The site may ask you to confirm your age, or be blocked
+  where you live: use **Open full page to log in** to answer its age prompt. Only save videos you have the right to keep.
 
 ## What's in 3.1
 - **Browse**: a built-in browser with ad blocking and a Save bar that appears when a page plays a video.

@@ -302,3 +302,29 @@ class BrowserAddressTest {
         org.junit.Assert.assertNull(BrowserActivity.addressFor("   "))
     }
 }
+
+class PornhubTest {
+    @org.junit.Test
+    fun domainsAndCdnAreOneSite() {
+        listOf("www.pornhub.com", "rt.pornhub.com", "pornhub.org", "ev-h.phncdn.com").forEach {
+            org.junit.Assert.assertEquals(it, "pornhub.com", MediaUtil.serviceOf(it))
+        }
+        org.junit.Assert.assertNotEquals("pornhub.com", MediaUtil.serviceOf("notpornhub.example.com"))
+    }
+
+    @org.junit.Test
+    fun titlesAndCaptions() {
+        org.junit.Assert.assertEquals("Evening walk by the lake", MediaUtil.cleanTitle("Evening walk by the lake - Pornhub.com", "abc"))
+        org.junit.Assert.assertEquals("ph123", MediaUtil.cleanTitle("Pornhub.com", "ph123"))
+        org.junit.Assert.assertFalse(MediaUtil.hasCaptions("www.pornhub.com"))
+        org.junit.Assert.assertFalse(MediaUtil.hasCaptions("vidara.so"))
+        org.junit.Assert.assertTrue(MediaUtil.hasCaptions("www.tiktok.com"))
+    }
+
+    @org.junit.Test
+    fun hlsFromItsCdnIsDetected() {
+        val u = "https://ev-h.phncdn.com/hls/videos/202401/01/123/1080P_4000K_123.mp4/master.m3u8?validfrom=1&validto=2&hash=x"
+        org.junit.Assert.assertTrue(MediaUtil.looksLikeMedia(u))
+        org.junit.Assert.assertTrue(MediaUtil.isHls(u))
+    }
+}

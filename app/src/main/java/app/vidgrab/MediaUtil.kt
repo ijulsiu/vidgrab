@@ -53,6 +53,7 @@ object MediaUtil {
         "redd.it" to "reddit.com",
         "redditmedia.com" to "reddit.com",
         "redditstatic.com" to "reddit.com",
+        "phncdn.com" to "pornhub.com",
         // Facebook and Instagram share one video CDN.
         "cdninstagram.com" to "meta-cdn",
         "fbcdn.net" to "meta-cdn",
@@ -61,10 +62,20 @@ object MediaUtil {
     /** DoodStream hops between many mirror domains: dood.to, d000d.com, ds2play.com, dooood.com, ... */
     private val DOOD = Regex("""(^|\.)(d[o0]{2,}d[a-z0-9]*|doods?\.[a-z]+|ds2(play|video)|vide0|doodstream)\.?""")
 
+    /** Pornhub's regional domains: pornhub.com, pornhub.org, rt.pornhub.com, ... */
+    private val PORNHUB = Regex("""(^|\.)pornhub\.[a-z]+\.?$""")
+
     fun serviceOf(host: String): String {
         val h = host.lowercase()
         if (DOOD.containsMatchIn(h)) return "doodstream"
+        if (PORNHUB.containsMatchIn(h)) return "pornhub.com"
         return siteOf(h).let { SAME_SERVICE[it] ?: it }
+    }
+
+    /** Sites whose description tags hold the site's own blurb, not the post's text: no caption is saved. */
+    fun hasCaptions(host: String): Boolean {
+        val h = host.lowercase()
+        return !h.contains("vidara") && serviceOf(h) !in setOf("doodstream", "pornhub.com")
     }
 
     private val YOUTUBE = setOf("youtube.com", "youtu.be", "youtube-nocookie.com", "googlevideo.com")
@@ -119,12 +130,12 @@ object MediaUtil {
     private val TT_META = Regex("""^.*?TikTok video from [^:]*:\s*["“](.*?)["”]\s*\.?(\s.*)?$""", RegexOption.DOT_MATCHES_ALL)
 
     private val POST_TITLE = Regex("""^(.+?) on (X|Twitter|Threads|Instagram|TikTok|Facebook)\s*:\s*["“](.*)["”]\s*(?:/\s*(?:X|Twitter))?\s*$""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
-    private val SITE_SUFFIX = Regex("""\s*[-|–•]\s*(Vidara|TikTok|Instagram|Facebook|DoodStream|Dood|Threads|Reddit)\b.*$""", RegexOption.IGNORE_CASE)
+    private val SITE_SUFFIX = Regex("""\s*[-|–•]\s*(Vidara|TikTok|Instagram|Facebook|DoodStream|Dood|Threads|Reddit|Pornhub)\b.*$""", RegexOption.IGNORE_CASE)
     private val REDDIT_SUB = Regex("""\s*:\s*r/[A-Za-z0-9_]+\s*$""")
     private val REDDIT_ON = Regex("""^r/[A-Za-z0-9_]+ on Reddit:\s*(.+)$""", RegexOption.DOT_MATCHES_ALL)
     private val SHORT_SUFFIX = Regex("""\s*[-|–•/]\s*(X|Twitter)\s*$""")
     private val JUNK_TITLES = setOf("vidara", "tiktok", "instagram", "facebook", "watch", "doodstream", "login", "log in",
-        "x", "twitter", "threads", "home", "home / x", "reddit", "reddit - dive into anything", "reddit - the heart of the internet")
+        "x", "twitter", "threads", "home", "home / x", "reddit", "reddit - dive into anything", "reddit - the heart of the internet", "pornhub", "pornhub.com")
 
     /** Post text from titles like `Name on X: "text" / X` (X keeps the post text only there). */
     fun captionFromTitle(title: String?): String? = title?.trim()?.let { POST_TITLE.matchEntire(it) }?.groupValues?.get(3)?.let { cleanCaption(it) }

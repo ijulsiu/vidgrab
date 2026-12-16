@@ -220,7 +220,8 @@ class FindActivity : Activity() {
         web.visibility = View.GONE
         titleView.text = MediaUtil.cleanTitle(pageTitle, linkCode())
         titleView.visibility = View.VISIBLE
-        caption = MediaUtil.cleanCaption(o.optString("caption")) ?: MediaUtil.captionFromTitle(pageTitle)
+        caption = if (!MediaUtil.hasCaptions(Uri.parse(pageUrl).host.orEmpty())) null
+            else MediaUtil.cleanCaption(o.optString("caption")) ?: MediaUtil.captionFromTitle(pageTitle)
         caption?.let { captionView.text = it; captionView.visibility = View.VISIBLE }
         val cover = o.optString("poster").takeIf { it.startsWith("http") }
         if (cover == null) slot.visibility = View.GONE else showPoster(cover, pageBehind = false)
@@ -287,9 +288,8 @@ class FindActivity : Activity() {
         infoAsked = true
         titleView.text = MediaUtil.cleanTitle(pageTitle, linkCode())
         titleView.visibility = View.VISIBLE
-        val host = Uri.parse(pageUrl).host?.lowercase().orEmpty()
         // File hosts have no captions, only their own site blurb in the meta tags: skip them.
-        if (!host.contains("vidara") && MediaUtil.serviceOf(host) != "doodstream") {
+        if (MediaUtil.hasCaptions(Uri.parse(pageUrl).host.orEmpty())) {
             web.evaluateJavascript(CAPTION_JS) { json ->
                 val raw = runCatching { org.json.JSONArray("[$json]").optString(0) }.getOrNull()
                 caption = MediaUtil.cleanCaption(raw) ?: MediaUtil.captionFromTitle(pageTitle)
@@ -853,8 +853,7 @@ class FindActivity : Activity() {
     }
 
     private fun enqueue(spec: JobSpec) {
-        val host = Uri.parse(pageUrl).host?.lowercase().orEmpty()
-        val captionReady = caption != null || handoff || host.contains("vidara") || MediaUtil.serviceOf(host) == "doodstream"
+        val captionReady = caption != null || handoff || !MediaUtil.hasCaptions(Uri.parse(pageUrl).host.orEmpty())
         if (captionReady) { startJob(spec.copy(caption = caption)); return }
         // Not read yet (saved very quickly): read the post's caption now.
         web.evaluateJavascript(CAPTION_JS) { json ->
@@ -981,7 +980,8 @@ class FindActivity : Activity() {
               try { document.querySelectorAll('video').forEach(function(v){ v.muted = true; var p = v.play(); if (p && p.catch) p.catch(function(){}); }); } catch(e) {}
               try { if (typeof jwplayer === 'function') { jwplayer().setMute(true); jwplayer().play(); } } catch(e) {}
               ['.jw-display-icon-display', '.jw-icon-display', '.vjs-big-play-button', '.plyr__control--overlaid',
-               '.play-button', '.btn-play', '#play', '.fp-play', 'button[aria-label="Play"]'].forEach(function(s){
+               '.play-button', '.btn-play', '#play', '.fp-play', 'button[aria-label="Play"]',
+               '.mgp_bigPlay', '.mgp_playIcon'].forEach(function(s){
                 try { var e = document.querySelector(s); if (e) e.click(); } catch(err) {}
               });
             })();
