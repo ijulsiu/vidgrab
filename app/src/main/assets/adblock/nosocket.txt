@@ -1,0 +1,10 @@
+# Built by tools/adlists.py from EasyList and EasyList Adult (https://easylist.to/), GPL v3 / CC BY-SA 3.0.
+pornhub.com
+redtube.com
+redtube.com.br
+tube8.com
+tube8.es
+tube8.fr
+xtube.com
+youporn.com
+youporngay.com

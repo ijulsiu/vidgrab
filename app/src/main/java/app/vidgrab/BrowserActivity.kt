@@ -75,6 +75,10 @@ class BrowserActivity : Activity() {
         var web: WebView? = null
         /** Video addresses seen on the current page, newest last, with the headers the player sent. */
         val found = LinkedHashMap<String, Map<String, String>>()
+        /** The site of the page loading now, readable off the main thread (ad blocking lets a site's own requests through). */
+        @Volatile var pageHost: String? = null
+        /** Ads refused on the current page, for Debug info. */
+        val blocked = java.util.concurrent.atomic.AtomicInteger()
         var loading = false
         var progress = 0
         var docStartScript = false
@@ -109,6 +113,7 @@ class BrowserActivity : Activity() {
         HistoryStore.init(this)
         Bookmarks.init(this)
         setContentView(R.layout.activity_browser)
+        AdBlock.load(this)
         if (Prefs.addressBottom) moveBarToBottom()
         address = findViewById(R.id.address)
         tabsButton = findViewById(R.id.tabs_button)
@@ -843,7 +848,7 @@ class BrowserActivity : Activity() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val url = request.url
                 if (url.scheme != "http" && url.scheme != "https") return true // intent://, market:// ad links
-                if (Prefs.blockAds && AdBlock.isAd(url.host)) {
+                if (Prefs.blockAds && AdBlock.blocks(url.toString(), Uri.parse(t.url).host)) {
                     DebugLog.log("Browser blocked a jump to ${url.host}")
                     return true
                 }
@@ -858,8 +863,9 @@ class BrowserActivity : Activity() {
             }
 
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-                if (Prefs.blockAds && AdBlock.isAd(request.url.host)) return AdBlock.empty()
                 val url = request.url.toString()
+                if (request.isForMainFrame) t.pageHost = request.url.host
+                if (Prefs.blockAds && AdBlock.blocks(url, t.pageHost)) { t.blocked.incrementAndGet(); return AdBlock.empty() }
                 if (MediaUtil.looksLikeMediaRequest(url, request.requestHeaders)) onMedia(t, url, request.requestHeaders)
                 return null
             }
@@ -868,6 +874,8 @@ class BrowserActivity : Activity() {
                 DebugLog.log("Browse page: ${DebugLog.clean(url)} (Private DNS: ${PrivateDns.label()}, ad blocking ${if (Prefs.blockAds) "on" else "off"}, identity ${identity(t)})")
                 t.loading = true
                 t.checked.clear()
+                t.pageHost = Uri.parse(url).host
+                t.blocked.set(0)
                 t.loadId++
                 if (t === tab) setLoading(true)
             }
@@ -884,6 +892,12 @@ class BrowserActivity : Activity() {
                 t.loading = false
                 if (t === tab) setLoading(false)
                 if (!t.docStartScript) view.evaluateJavascript(FindActivity.SNIFF_JS, null)
+                if (Prefs.blockAds) {
+                    val host = Uri.parse(url).host
+                    val hiding = AdBlock.hideCss(host).lines().count { it.isNotBlank() }
+                    DebugLog.log("Ad blocking on ${host.orEmpty()}: ${t.blocked.get()} requests blocked, $hiding hiding rules" +
+                        if (AdBlock.noSockets(host)) ", WebSockets off" else "")
+                }
             }
 
             override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
@@ -946,6 +960,14 @@ class BrowserActivity : Activity() {
     private val logCount = java.util.concurrent.atomic.AtomicInteger()
 
     private inner class Bridge(private val t: Tab) {
+        /** Asked by the page script as each page starts: CSS hiding that site's ad boxes. */
+        @JavascriptInterface
+        fun hideCss(host: String?): String = if (Prefs.blockAds) AdBlock.hideCss(host) else ""
+
+        /** Asked by the page script as each page starts: whether that site's WebSockets carry its ads. */
+        @JavascriptInterface
+        fun noSockets(host: String?): Boolean = Prefs.blockAds && AdBlock.noSockets(host)
+
         @JavascriptInterface
         fun found(url: String?, frameUrl: String?) {
             if (url == null || !(url.startsWith("http://") || url.startsWith("https://"))) return
@@ -968,7 +990,7 @@ class BrowserActivity : Activity() {
         fun check(url: String?) {
             if (url == null || !url.startsWith("https://") && !url.startsWith("http://")) return
             // Ads are blocked on purpose; checking them would only say they load fine without the blocker.
-            if (Prefs.blockAds && AdBlock.isAd(Uri.parse(url).host)) return
+            if (Prefs.blockAds && AdBlock.blocks(url, t.pageHost)) return
             if (t.checked.size >= 4 || !t.checked.add(MediaUtil.stripQuery(url))) return
             val page = Uri.parse(t.url)
             val headers = LinkedHashMap<String, String>()

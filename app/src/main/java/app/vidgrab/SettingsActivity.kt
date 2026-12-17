@@ -47,7 +47,7 @@ class SettingsActivity : Activity() {
         section(col, "Downloads", null)
         col.addView(switch("Only download on Wi-Fi", "Downloads wait until you're on Wi-Fi instead of using mobile data.", Prefs.wifiOnly) { Prefs.wifiOnly = it })
         col.addView(switch("Save captions", "Saves the post's text and hashtags as a .txt file next to the video. You can also copy it from a saved video's options.", Prefs.saveCaption) { Prefs.saveCaption = it })
-        col.addView(switch("Block ads", "Stops ads, pop-unders and trackers from loading on the page while VidGrab looks for the video. Pop-up windows and ad redirects are always blocked.", Prefs.blockAds) { Prefs.blockAds = it })
+        col.addView(switch("Block ads", "In Browse and while VidGrab looks for a video: stops ad servers and pop-unders, and hides sites' ad boxes, using the EasyList and EasyList Adult lists. Pop-up windows are always blocked.", Prefs.blockAds) { Prefs.blockAds = it })
         col.addView(switch("Save subtitles", "When a stream has subtitles, save them as .srt files next to the video, so players pick them up.", Prefs.subtitles) { Prefs.subtitles = it })
 
         section(col, "Browse", null)

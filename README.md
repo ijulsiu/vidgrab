@@ -25,6 +25,14 @@ that play plain MP4 or HLS video in the browser.
 - **Settings** has the default quality, Wi-Fi only, captions, subtitles, file names, and **Show debug info** for
   reporting a site that doesn't work (no cookies or passwords in it).
 
+## What's in 4.1
+- **An ad blocker that blocks ads**: the old one knew about 60 ad servers. It now uses EasyList and EasyList Adult
+  (the lists ad blockers like uBlock Origin use): about 50,000 ad servers, ad addresses on normal sites (such as
+  Pornhub's own /_xa/ads), and rules that hide each site's ad boxes. On sites that send ads over a live connection
+  (Pornhub, YouPorn, RedTube, Tube8), the page's WebSockets are switched off. Video servers are never blocked,
+  and a site's own pages never are. Debug info lists, per page, how many requests were blocked and how many
+  hiding rules applied. The lists are rebuilt with `python3 tools/adlists.py`.
+
 ## What's in 4.0.1
 - **Every quality on Pornhub**: the site gives each quality its own playlist and its player loads only one, so
   the Save panel offered a single quality (often 1080p). VidGrab now reads the qualities the page lists and puts

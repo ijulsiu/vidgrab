@@ -165,6 +165,7 @@ class FindActivity : Activity() {
         Prefs.init(this)
         DownloadStore.init(this)
         setContentView(R.layout.activity_find)
+        AdBlock.load(this)
         panel = findViewById(R.id.panel)
         slot = findViewById(R.id.slot)
         slot.clipToOutline = true // the page and poster follow the rounded corners
@@ -438,7 +439,7 @@ class FindActivity : Activity() {
             }
 
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-                if (Prefs.blockAds && AdBlock.isAd(request.url.host)) {
+                if (Prefs.blockAds && AdBlock.blocks(request.url.toString(), Uri.parse(pageUrl).host)) {
                     blockedAds++
                     return AdBlock.empty()
                 }
@@ -467,6 +468,12 @@ class FindActivity : Activity() {
     }
 
     private inner class Bridge {
+        @JavascriptInterface
+        fun hideCss(host: String?): String = if (Prefs.blockAds) AdBlock.hideCss(host) else ""
+
+        @JavascriptInterface
+        fun noSockets(host: String?): Boolean = Prefs.blockAds && AdBlock.noSockets(host)
+
         @JavascriptInterface
         fun found(url: String?, frameUrl: String?) {
             if (url == null || !(url.startsWith("http://") || url.startsWith("https://"))) return
@@ -1099,6 +1106,27 @@ class FindActivity : Activity() {
         internal val SNIFF_JS = """
             (function(){
               if (window.__vidgrab) return; window.__vidgrab = 1;
+              // Ad blocking: hide this site's ad boxes, and switch off WebSockets where the site sends its ads over them.
+              try {
+                if (window.VidGrab && VidGrab.hideCss) {
+                  var css = VidGrab.hideCss(location.hostname);
+                  if (css) {
+                    var st = document.createElement('style'); st.textContent = css;
+                    (document.head || document.documentElement).appendChild(st);
+                  }
+                }
+                if (window.VidGrab && VidGrab.noSockets && VidGrab.noSockets(location.hostname)) {
+                  var Off = function(){
+                    var me = this; me.readyState = 3;
+                    setTimeout(function(){
+                      try { if (me.onerror) me.onerror(new Event('error')); if (me.onclose) me.onclose(new Event('close')); } catch(e) {}
+                    }, 0);
+                  };
+                  Off.prototype.send = Off.prototype.close = Off.prototype.addEventListener = Off.prototype.removeEventListener = function(){};
+                  Off.CONNECTING = 0; Off.OPEN = 1; Off.CLOSING = 2; Off.CLOSED = 3;
+                  window.WebSocket = Off;
+                }
+              } catch(e) {}
               // Each address is reported once per page, so long thumbnail pages don't flood the app every scan.
               var seen = {}, seenAt = location.href;
               function rep(u){
