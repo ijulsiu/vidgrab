@@ -168,14 +168,15 @@ class PlayerActivity : Activity() {
 
     /* --------------------------- moving through ---------------------------- */
 
-    private val swipe = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+    // Lazy: a GestureDetector reads the screen's settings, which exist only once the activity is attached.
+    private val swipe by lazy { GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
         override fun onFling(e1: MotionEvent?, e2: MotionEvent, vx: Float, vy: Float): Boolean {
             if (abs(vy) < abs(vx) * 1.5f || abs(vy) < 800) return false
             // Over the caption, an up/down swipe scrolls it instead.
             if (e1 != null && e1.y > stage.bottom) return false
             return if (vy < 0) step(1) else step(-1)
         }
-    })
+    }) }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         swipe.onTouchEvent(ev)

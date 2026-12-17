@@ -25,6 +25,14 @@ that play plain MP4 or HLS video in the browser.
 - **Settings** has the default quality, Wi-Fi only, captions, subtitles, file names, and **Show debug info** for
   reporting a site that doesn't work (no cookies or passwords in it).
 
+## What's in 3.9.2
+- **Player fixed**: the player crashed as soon as it opened (since 3.7). It now opens, and a new automated
+  test opens every screen on each build so a crash like this can't ship again.
+- **Crash reports**: if VidGrab ever closes unexpectedly, the next time you open it you can **Save to Downloads**
+  (a .txt in Download/VidGrab) or **Share** the report. It's also in Settings > Crash reports. The report has the
+  error and VidGrab's recent log (page addresses without their query part, no logins or passwords); nothing is
+  sent unless you send it.
+
 ## What's in 3.9.1
 - **Previews on later pages**: Android's WebView keeps only a limited number of video players alive for the whole
   app, and thumbnail pages can create one per hover preview. Browse now frees a page's players when you leave it,

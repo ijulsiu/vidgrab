@@ -67,6 +67,12 @@ class SettingsActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) }
         })
 
+        col.addView(Button(this, null, 0, R.style.Btn_Plain).apply {
+            text = "Crash reports"
+            setOnClickListener { CrashLog.show(this@SettingsActivity) }
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) }
+        })
+
         section(col, "About", null)
         val version = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: ""
         col.addView(note("VidGrab $version. Everything is saved to Download/VidGrab. Only download videos you have the right to keep."))

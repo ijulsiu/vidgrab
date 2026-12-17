@@ -22,8 +22,8 @@ android {
         applicationId = "app.vidgrab"
         minSdk = 24
         targetSdk = 35
-        versionCode = 20
-        versionName = "3.9.1"
+        versionCode = 21
+        versionName = "3.9.2"
     }
 
     signingConfigs {
@@ -52,6 +52,10 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+    // Robolectric starts the real screens in local tests (ScreenSmokeTest).
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+    }
 }
 
 // Name the APK after the app version, e.g. VidGrab-2.1.apk.
@@ -71,4 +75,5 @@ dependencies {
     implementation("androidx.media3:media3-common:1.9.4")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303") // real JSON in local tests (Android's is a stub there)
+    testImplementation("org.robolectric:robolectric:4.18.1")
 }

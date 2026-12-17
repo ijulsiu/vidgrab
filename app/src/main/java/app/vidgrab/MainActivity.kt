@@ -158,6 +158,7 @@ class MainActivity : Activity() {
         DownloadStore.addListener(listener)
         render()
         Updater.check(this, force = false, found = { r -> r?.let { showUpdate(it) } })
+        CrashLog.offer(this)
     }
 
     override fun onPause() {
