@@ -84,6 +84,10 @@ class BrowserActivity : Activity() {
         var error: String? = null
         /** Set while the tab's page hasn't been opened yet (restored, or opened behind). */
         var pending: String? = null
+        /** The user agent this tab's web view sends, readable off the main thread. */
+        @Volatile var agent = ""
+        /** Failing videos already checked on this page. */
+        val checked: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
     }
 
     private val tabs = ArrayList<Tab>()
@@ -553,6 +557,7 @@ class BrowserActivity : Activity() {
     private fun applyAgent(t: Tab, web: WebView) {
         if (mobileAgent.isEmpty()) mobileAgent = web.settings.userAgentString
         web.settings.userAgentString = if (t.desktop) desktopAgent(mobileAgent) else mobileAgent
+        t.agent = web.settings.userAgentString
     }
 
     /** Moves the address bar and its progress line below the page (Settings > Address bar at the bottom). */
@@ -668,6 +673,7 @@ class BrowserActivity : Activity() {
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                 DebugLog.log("Browse page: ${DebugLog.clean(url)} (Private DNS: ${PrivateDns.label()}, ad blocking ${if (Prefs.blockAds) "on" else "off"})")
                 t.loading = true
+                t.checked.clear()
                 if (t === tab) setLoading(true)
             }
 
@@ -757,6 +763,28 @@ class BrowserActivity : Activity() {
         fun log(msg: String?) {
             if (msg.isNullOrBlank() || logCount.incrementAndGet() > 60) return
             DebugLog.log("Browse: ${msg.take(200)}")
+        }
+
+        /**
+         * A video on the page failed: fetch its first byte the way the page would, and log what the server
+         * sent back, so Debug info shows whether the file was refused or WebView couldn't play it.
+         */
+        @JavascriptInterface
+        fun check(url: String?) {
+            if (url == null || !url.startsWith("https://") && !url.startsWith("http://")) return
+            // Ads are blocked on purpose; checking them would only say they load fine without the blocker.
+            if (Prefs.blockAds && AdBlock.isAd(Uri.parse(url).host)) return
+            if (t.checked.size >= 4 || !t.checked.add(MediaUtil.stripQuery(url))) return
+            val page = Uri.parse(t.url)
+            val headers = LinkedHashMap<String, String>()
+            if (t.agent.isNotEmpty()) headers["User-Agent"] = t.agent
+            // What WebView sends for a video from another site: only the page's origin.
+            if (page.scheme != null && page.host != null) headers["Referer"] = "${page.scheme}://${page.host}/"
+            headers["Accept-Encoding"] = "identity"
+            CookieManager.getInstance().getCookie(url)?.takeIf { it.isNotBlank() }?.let { headers["Cookie"] = it }
+            Thread {
+                DebugLog.log("Video check ${DebugLog.clean(url).take(110)}: ${PrivateDns.check(url, headers)}")
+            }.start()
         }
     }
 

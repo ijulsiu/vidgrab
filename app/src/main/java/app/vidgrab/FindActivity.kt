@@ -1181,7 +1181,9 @@ class FindActivity : Activity() {
                   var v = t.tagName === 'SOURCE' ? t.parentNode : t;
                   var er = v && v.error;
                   logged++;
-                  VidGrab.log('video error ' + (er ? er.code + ' ' + (er.message || '') : '') + ' ' + String(t.currentSrc || t.src || '').split('?')[0].slice(0, 120));
+                  var src = String(t.currentSrc || t.src || '');
+                  VidGrab.log('video error ' + (er ? er.code + ' ' + (er.message || '') : '') + ' ' + src.split('?')[0].slice(0, 120));
+                  if (VidGrab.check && src) VidGrab.check(src);
                 } catch(e) {}
               }, true);
               // Also nudge players inside iframes, where the page-level script can't reach.

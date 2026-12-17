@@ -139,4 +139,19 @@ class SizeTest {
         assertEquals(1024, plain.bytes.size)
         assertEquals(5000L, plain.size)
     }
+
+    @Test
+    fun videoCheckSaysWhatTheServerSent() {
+        assertEquals("HTTP 206, no type, 5 KB", PrivateDns.check("$base/ranged", emptyMap()))
+        val missing = PrivateDns.check("$base/missing", emptyMap())
+        assertEquals("HTTP 404, no type", missing)
+        // Through the Private DNS relay, as the browser's pages go.
+        PrivateDns.LocalProxy.start()
+        try {
+            assertEquals("HTTP 206, no type, 5 KB (through Private DNS)", PrivateDns.check("$base/ranged", emptyMap()))
+        } finally {
+            PrivateDns.LocalProxy.stop()
+        }
+        assert(PrivateDns.check("http://127.0.0.1:1/x", emptyMap()).startsWith("failed: "))
+    }
 }

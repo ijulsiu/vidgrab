@@ -218,6 +218,34 @@ object PrivateDns {
         }
     }
 
+    /**
+     * Asks for the first byte of [url] the way a web view would (through the proxy when Private DNS is on)
+     * and says what came back, e.g. "HTTP 206, video/mp4, 2.1 MB" or "HTTP 403, text/html". For Debug info.
+     */
+    fun check(url: String, headers: Map<String, String>): String {
+        val port = LocalProxy.port()
+        val proxy = if (port != null) java.net.Proxy(java.net.Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", port)) else java.net.Proxy.NO_PROXY
+        val via = if (port != null) " (through Private DNS)" else ""
+        return try {
+            val c = URL(url).openConnection(proxy) as java.net.HttpURLConnection
+            c.connectTimeout = 15_000
+            c.readTimeout = 15_000
+            headers.forEach { (k, v) -> c.setRequestProperty(k, v) }
+            c.setRequestProperty("Range", "bytes=0-0")
+            val code = c.responseCode
+            val type = c.contentType ?: "no type"
+            val size = c.getHeaderField("Content-Range")?.substringAfterLast('/')?.toLongOrNull()?.let { ", " + MediaUtil.sizeText(it) }.orEmpty()
+            val moved = if (c.url.host != URL(url).host) ", from ${c.url.host}" else ""
+            val says = if (code >= 400) runCatching {
+                c.errorStream?.use { s -> val b = ByteArray(160); val n = s.read(b); if (n > 0) String(b, 0, n) else null }
+            }.getOrNull()?.replace(Regex("<[^>]*>|\\s+"), " ")?.trim()?.take(80)?.let { ", says \"$it\"" }.orEmpty() else ""
+            c.disconnect()
+            "HTTP $code, $type$size$moved$says$via"
+        } catch (e: Exception) {
+            "failed$via: ${e.javaClass.simpleName} ${e.message.orEmpty().take(100)}"
+        }
+    }
+
     /* ------------------------------- proxy --------------------------------- */
 
     /** An HTTP proxy on 127.0.0.1 that resolves names with [Resolver], then relays bytes both ways. */
@@ -238,6 +266,12 @@ object PrivateDns {
             }, "vidgrab-dns-proxy").apply { isDaemon = true }.start()
             return s.localPort
         }
+
+        /** The port web views are sent to, or null while Private DNS is off. */
+        fun port(): Int? = server?.takeIf { !it.isClosed }?.localPort
+
+        /** Hosts whose connection already failed, logged once each so Debug info stays readable. */
+        private val failedHosts = java.util.Collections.synchronizedSet(HashSet<String>())
 
         @Synchronized
         fun stop() {
@@ -285,6 +319,9 @@ object PrivateDns {
                 val s = Socket()
                 if (runCatching { s.connect(InetSocketAddress(a, port), 10_000) }.isSuccess) return s
                 runCatching { s.close() }
+            }
+            if (failedHosts.size < 20 && failedHosts.add(host)) {
+                DebugLog.log("Private DNS: couldn't connect to $host:$port (tried ${addrs.joinToString { it.hostAddress ?: "?" }})")
             }
             badGateway(out, "Couldn't connect to $host")
             return null

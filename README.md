@@ -31,6 +31,10 @@ that play plain MP4 or HLS video in the browser.
   size is worked out from the stream's bit rate and length, so it is marked "~" (about). A size that can't be
   known, such as a live stream or sound cut from a stream, isn't shown, rather than guessed. Photo posts show
   the total of all photos, and "All files found" lists each file's size.
+- **Video checks in Debug info**: when a video on a Browse page fails, VidGrab asks the server for that file's
+  first byte the same way the page did (through Private DNS when it's on) and logs the answer, such as
+  "HTTP 206, video/mp4" or "HTTP 403". Private DNS also logs sites it couldn't connect to. This tells apart a
+  server refusing the file from WebView failing to play it.
 
 ## What's in 3.9.2
 - **Player fixed**: the player crashed as soon as it opened (since 3.7). It now opens, and a new automated
