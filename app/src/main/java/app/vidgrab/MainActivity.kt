@@ -253,6 +253,7 @@ class MainActivity : Activity() {
                     items += "Copy caption" to { copyCaption(e.spec.caption) }
                     items += "Show caption" to { showCaption(e.spec.caption) }
                 }
+                if (!e.spec.photo) items += "Check file" to { checkFile(uri) }
                 items += "Delete video" to { delete(e, uri) }
                 items += "Remove from list" to { forget(e) }
             }
@@ -275,14 +276,29 @@ class MainActivity : Activity() {
 
     private fun savedUri(e: DownloadStore.Entry) = e.savedUri?.takeIf { it.isNotEmpty() }?.let { Uri.parse(it) }
 
-    private fun openFile(uri: Uri) {
+    /** Other apps get the file under the phone's video library when it's there: some players only know those addresses. */
+    private fun forOtherApps(uri: Uri): Uri = runCatching { FileCheck.videoUri(this, uri) }.getOrNull() ?: uri
+
+    private fun openFile(saved: Uri) {
+        val uri = forOtherApps(saved)
         val type = contentResolver.getType(uri) ?: "*/*"
         runCatching {
             startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
         }.onFailure { toast("No app can open this file, or it was deleted") }
     }
 
-    private fun share(uri: Uri, caption: String?) {
+    /** Hold a video > Check file: what the phone's media library and Android's media reader make of it. Also goes into Debug info. */
+    private fun checkFile(uri: Uri) {
+        toast("Checking the file")
+        Thread {
+            val report = runCatching { FileCheck.run(this, uri) }.getOrElse { "File check failed: ${it.message}" }
+            report.lines().filter { it.isNotBlank() }.forEach { DebugLog.log(it.trim()) }
+            runOnUiThread { if (!isFinishing) showText("Check file", report.trim() + "\n\nThis is also in Settings > Debug info.", copy = true) }
+        }.start()
+    }
+
+    private fun share(saved: Uri, caption: String?) {
+        val uri = forOtherApps(saved)
         val type = contentResolver.getType(uri) ?: "video/*"
         val send = Intent(Intent.ACTION_SEND).setType(type).putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         if (!caption.isNullOrBlank()) send.putExtra(Intent.EXTRA_TEXT, caption)

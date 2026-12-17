@@ -430,7 +430,9 @@ class DownloadService : Service() {
 
     /* ----------------------------- notifications --------------------------- */
 
-    private fun notifyDone(title: String, text: String, uri: Uri?, id: Long) {
+    private fun notifyDone(title: String, text: String, saved: Uri?, id: Long) {
+        // Players are handed the video library's address for the file when it has one (see FileCheck.videoUri).
+        val uri = saved?.let { runCatching { FileCheck.videoUri(this, it) }.getOrNull() ?: it }
         val b = builder().setContentTitle(title).setContentText(text)
             .setSmallIcon(android.R.drawable.stat_sys_download_done).setAutoCancel(true)
         val tap = if (uri != null) Intent(Intent.ACTION_VIEW).setDataAndType(uri, contentResolver.getType(uri) ?: "video/*")

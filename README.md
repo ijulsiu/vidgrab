@@ -25,6 +25,15 @@ that play plain MP4 or HLS video in the browser.
 - **Settings** has the default quality, Wi-Fi only, captions, subtitles, file names, and **Show debug info** for
   reporting a site that doesn't work (no cookies or passwords in it).
 
+## What's in 4.2.1
+- **Check file**: hold a saved video in the library > Check file. It shows what the phone's media library lists for
+  the file (type, size, whether it's still marked as being written, whether it's in the video library that
+  galleries and players read), whether the file's contents are whole, and what Android's own media reader finds
+  inside. It also goes into Debug info. For videos that play in VidGrab but not in other players.
+- **Open in another app** and **Share** hand other apps the file's address in the phone's video library
+  (content://media/.../video/media/...) instead of its Downloads address, which some players don't accept. So does
+  tapping the "Saved" notification.
+
 ## What's in 4.2
 - **Previews on later pages, take 5**: Debug info showed the expired preview addresses on /video pages run out on
   different days for different videos on the same page, and that a plain WebView identity got the same. That
