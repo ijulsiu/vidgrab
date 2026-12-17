@@ -86,6 +86,8 @@ class BrowserActivity : Activity() {
         var pending: String? = null
         /** The user agent this tab's web view sends, readable off the main thread. */
         @Volatile var agent = ""
+        /** Counts page loads, so a late report from an earlier page can be told apart. */
+        @Volatile var loadId = 0
         /** Failing videos already checked on this page. */
         val checked: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
     }
@@ -385,6 +387,7 @@ class BrowserActivity : Activity() {
         m.menu.add(Menu.NONE, 9, 7, "Bookmarks")
         m.menu.add(Menu.NONE, 5, 7, "History")
         m.menu.add(Menu.NONE, 6, 8, "Private DNS: ${PrivateDns.label()}")
+        m.menu.add(Menu.NONE, 11, 9, "Clear cached pages")
         m.setOnMenuItemClickListener { item ->
             when (item.itemId) {
                 1 -> newTab(null)
@@ -394,6 +397,7 @@ class BrowserActivity : Activity() {
                 5 -> openHistory()
                 7 -> toggleBookmark()
                 10 -> goHome()
+                11 -> clearCachedPages()
                 9 -> openBookmarks()
                 8 -> setDesktop(tab, !tab.desktop)
                 6 -> PrivateDns.choose(this) {
@@ -404,6 +408,43 @@ class BrowserActivity : Activity() {
             true
         }
         m.show()
+    }
+
+    /** Pages refreshed for handing out expired video addresses, with the load that was refreshed: each page is reloaded once. */
+    private val staleRefreshed = HashMap<String, Int>()
+
+    /**
+     * The page's videos are refused because their addresses expired before the page was shown, which means WebView
+     * showed a saved copy. Clears the saved copies (logins, history and bookmarks stay) and loads the page again, once.
+     */
+    private fun refreshStale(t: Tab, load: Int) {
+        val web = t.web ?: return
+        if (load != t.loadId) return // from a page that's already gone
+        val page = DebugLog.clean(t.url)
+        val key = "${System.identityHashCode(t)} $page"
+        val refreshedAt = staleRefreshed[key]
+        if (refreshedAt != null) {
+            // A later load of the same page still has them: they aren't from WebView's cache.
+            if (load > refreshedAt && refreshedAt >= 0) {
+                staleRefreshed[key] = -1
+                DebugLog.log("Still expired video addresses after a fresh load of $page: the site itself sent them")
+            }
+            return
+        }
+        staleRefreshed[key] = load
+        DebugLog.log("Expired video addresses on $page: cleared cached pages and reloaded")
+        web.clearCache(true)
+        web.reload()
+        if (t === tab) toast("Reloading: this page was an out-of-date copy")
+    }
+
+    /** Menu > Clear cached pages: drops WebView's saved copies of pages and files. Logins, history and bookmarks stay. */
+    private fun clearCachedPages() {
+        tab.web?.clearCache(true)
+        staleRefreshed.clear()
+        DebugLog.log("Cached pages cleared from the menu")
+        toast("Cached pages cleared")
+        tab.web?.reload()
     }
 
     private fun copy(url: String) {
@@ -674,6 +715,7 @@ class BrowserActivity : Activity() {
                 DebugLog.log("Browse page: ${DebugLog.clean(url)} (Private DNS: ${PrivateDns.label()}, ad blocking ${if (Prefs.blockAds) "on" else "off"})")
                 t.loading = true
                 t.checked.clear()
+                t.loadId++
                 if (t === tab) setLoading(true)
             }
 
@@ -782,9 +824,15 @@ class BrowserActivity : Activity() {
             if (page.scheme != null && page.host != null) headers["Referer"] = "${page.scheme}://${page.host}/"
             headers["Accept-Encoding"] = "identity"
             CookieManager.getInstance().getCookie(url)?.takeIf { it.isNotBlank() }?.let { headers["Cookie"] = it }
+            val load = t.loadId
             Thread {
-                val token = MediaUtil.tokenInfo(url, System.currentTimeMillis() / 1000)?.let { "; token $it" }.orEmpty()
-                DebugLog.log("Video check ${DebugLog.clean(url).take(110)}: ${PrivateDns.check(url, headers)}$token")
+                val now = System.currentTimeMillis() / 1000
+                val token = MediaUtil.tokenInfo(url, now)?.let { "; token $it" }.orEmpty()
+                val result = PrivateDns.check(url, headers)
+                DebugLog.log("Video check ${DebugLog.clean(url).take(110)}: $result$token")
+                // Refused because the page handed out an address that had already expired: the page is an old copy.
+                val refused = Regex("""^HTTP (\d{3})""").find(result)?.groupValues?.get(1)?.toInt()?.let { it in 400..499 } == true
+                if (refused && MediaUtil.tokenExpired(url, now) == true) main.post { refreshStale(t, load) }
             }.start()
         }
 

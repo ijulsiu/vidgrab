@@ -172,4 +172,14 @@ class SizeTest {
             MediaUtil.tokenInfo("https://h.test/a.mp4?validfrom=${now + 7200}", now))
         assertNull(MediaUtil.tokenInfo("https://h.test/a.mp4", now))
     }
+
+    @Test
+    fun tokenExpiredByPhoneClock() {
+        val now = 1_766_000_000L
+        assertEquals(true, MediaUtil.tokenExpired("https://h.test/a.mp4?validfrom=1&validto=${now - 9 * 3600}&hash=x", now))
+        assertEquals(false, MediaUtil.tokenExpired("https://h.test/a.mp4?validto=${now + 3000}", now))
+        assertEquals(true, MediaUtil.tokenExpired("https://h.test/a.mp4?hdnea=exp=${(now - 60) * 1000}~hmac=f", now))
+        assertNull(MediaUtil.tokenExpired("https://h.test/a.mp4?viewkey=abc", now))
+        assertNull(MediaUtil.tokenExpired("https://h.test/a.mp4", now))
+    }
 }

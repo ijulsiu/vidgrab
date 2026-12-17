@@ -167,10 +167,8 @@ object MediaUtil {
      * Null when the address has no query. For Debug info, so a server refusing the file can be explained.
      */
     fun tokenInfo(url: String, nowSec: Long): String? {
-        val q = runCatching { java.net.URLDecoder.decode(url.substringAfter('?', "").substringBefore('#'), "UTF-8") }
-            .getOrNull()?.takeIf { it.isNotEmpty() } ?: return null
-        fun epoch(names: String): Long? = Regex("""(?:^|[&~;])(?:$names)=(\d{10,13})(?:$|[&~;])""").find(q)
-            ?.groupValues?.get(1)?.toLong()?.let { if (it > 100_000_000_000L) it / 1000 else it }
+        val q = tokenQuery(url) ?: return null
+        fun epoch(names: String) = tokenEpoch(q, names)
         fun span(sec: Long): String = when {
             sec < 90 -> "$sec s"
             sec < 5400 -> "${sec / 60} min"
@@ -178,7 +176,7 @@ object MediaUtil {
             else -> "${sec / 86_400} days"
         }
         val parts = ArrayList<String>()
-        epoch("validto|expires|expire|exp|e|et")?.let { to ->
+        epoch(EXPIRY)?.let { to ->
             parts += if (to < nowSec) "expired ${span(nowSec - to)} ago" else "valid for ${span(to - nowSec)} more"
         }
         epoch("validfrom|start|st")?.let { from -> if (from > nowSec + 60) parts += "not valid for another ${span(from - nowSec)}" }
@@ -189,6 +187,18 @@ object MediaUtil {
         if (names.isNotEmpty()) parts += "fields " + names.joinToString(",")
         return parts.joinToString(", ").ifEmpty { null }
     }
+
+    private const val EXPIRY = "validto|expires|expire|exp|e|et"
+
+    private fun tokenQuery(url: String): String? =
+        runCatching { java.net.URLDecoder.decode(url.substringAfter('?', "").substringBefore('#'), "UTF-8") }
+            .getOrNull()?.takeIf { it.isNotEmpty() }
+
+    private fun tokenEpoch(q: String, names: String): Long? = Regex("""(?:^|[&~;=])(?:$names)=(\d{10,13})(?:$|[&~;])""").find(q)
+        ?.groupValues?.get(1)?.toLong()?.let { if (it > 100_000_000_000L) it / 1000 else it }
+
+    /** True when the address carries an expiry time that has passed by this phone's clock; null when it has none. */
+    fun tokenExpired(url: String, nowSec: Long): Boolean? = tokenQuery(url)?.let { tokenEpoch(it, EXPIRY) }?.let { it < nowSec }
 
     /** "820 KB", "4.2 MB", "45 MB", "1.3 GB": short enough for a quality chip. */
     fun sizeText(bytes: Long): String {

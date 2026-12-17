@@ -25,6 +25,14 @@ that play plain MP4 or HLS video in the browser.
 - **Settings** has the default quality, Wi-Fi only, captions, subtitles, file names, and **Show debug info** for
   reporting a site that doesn't work (no cookies or passwords in it).
 
+## What's in 3.10.2
+- **Previews on later pages, take 3**: Debug info showed that page 2 and later handed out preview addresses that
+  had expired hours or days earlier, so the video server refused them (HTTP 472), while the home page's were
+  fresh. When a Browse video is refused and its address has expired, VidGrab now clears WebView's saved copies
+  of pages and loads the page again, once. If the fresh page still has expired addresses, Debug info says the
+  site sent them.
+- **Clear cached pages** in the browser menu does the same by hand. Logins, history and bookmarks are kept.
+
 ## What's in 3.10.1
 - **Better video checks in Debug info**: a failing video's check now says whether the address's token has
   expired by the phone's clock and, if the address names one, the first half of the internet address it is
