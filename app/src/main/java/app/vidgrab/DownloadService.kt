@@ -26,6 +26,8 @@ class DownloadService : Service() {
 
     private val executor = Executors.newSingleThreadExecutor()
     private val cancelled: MutableSet<Long> = Collections.synchronizedSet(HashSet())
+    /** Jobs asked to pause: they stop like a cancel but keep what they downloaded. */
+    private val paused: MutableSet<Long> = Collections.synchronizedSet(HashSet())
     private val queued = AtomicInteger(0)
     @Volatile private var currentId = 0L
     private lateinit var nm: NotificationManager
@@ -37,6 +39,14 @@ class DownloadService : Service() {
         Prefs.init(this)
         DownloadStore.init(this)
         nm = getSystemService(NotificationManager::class.java)
+        // Half-downloaded files of entries no longer in the list.
+        Thread { runCatching {
+            val keep = DownloadStore.all().map { it.id }.toSet()
+            partsDir(this).listFiles()?.forEach { f ->
+                val id = f.name.removePrefix("job_").substringBefore('_').toLongOrNull()
+                if (id != null && id !in keep) f.delete()
+            }
+        } }.start()
         if (Build.VERSION.SDK_INT >= 26) {
             nm.createNotificationChannel(NotificationChannel(CHANNEL, "Downloads", NotificationManager.IMPORTANCE_LOW))
         }
@@ -44,6 +54,17 @@ class DownloadService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val id = intent?.getLongExtra(EXTRA_ID, 0L) ?: 0L
+        if (intent?.action == ACTION_PAUSE) {
+            val target = if (id != 0L) id else currentId
+            val e = DownloadStore.get(target)
+            if (e != null && e.status == DownloadStore.QUEUED) {
+                DownloadStore.update(target, DownloadStore.PAUSED, "Paused. Tap to resume.")
+            } else if (e != null && e.active) {
+                paused += target
+            }
+            if (queued.get() == 0) stopSelf()
+            return START_NOT_STICKY
+        }
         if (intent?.action == ACTION_CANCEL) {
             val target = if (id != 0L) id else currentId
             cancelled += target
@@ -61,9 +82,14 @@ class DownloadService : Service() {
             return START_NOT_STICKY
         }
         cancelled -= id
-        DownloadStore.update(id, DownloadStore.QUEUED, "Waiting in line", -1)
+        paused -= id
+        DownloadStore.requeue(id)
         queued.incrementAndGet()
-        executor.execute { runJob(id) }
+        // Each start adds one turn; a turn runs whichever download is first in line, so the queue can be reordered.
+        executor.execute {
+            val next = DownloadStore.nextQueued()
+            if (next == null) finishOne() else runJob(next.id)
+        }
         return START_NOT_STICKY
     }
 
@@ -80,7 +106,7 @@ class DownloadService : Service() {
             try { convert(id, spec) } finally { finishOne() }
             return
         }
-        val isCancelled = { id in cancelled }
+        val isCancelled = { id in cancelled || id in paused }
         val name = sanitize(spec.title)
         val tmpDir = File(getExternalFilesDir(null) ?: filesDir, "tmp").apply { mkdirs() }
         val temps = mutableListOf<File>()
@@ -157,29 +183,21 @@ class DownloadService : Service() {
                     }
                     spec.audioUrl == null && !spec.audioOnly -> {
                         // Plain video file: straight into shared storage, resuming if the connection drops.
+                        // Into a file of its own first, so a pause or a lost connection can continue later.
                         val ext = guessExt(spec.url, resp.contentType)
                         DebugLog.log("Direct file .$ext ${resp.length} bytes")
-                        val out = PendingFile.create(this, name, ext, mimeFor(ext))
-                        try {
-                            out.openStream().use { o ->
-                                downloadResumable(http, spec.url, o, { b -> progress(mb(b), b, resp.length) }, isCancelled, resp, input)
-                            }
-                        } catch (e: Exception) {
-                            out.abort(); throw e
-                        }
-                        saved = out
+                        val part = partFile(id, "v")
+                        Fetch.toFile(http, spec.url, part, resp, input, { b, t -> progress(mb(b), b, t) }, isCancelled)
+                        DownloadStore.update(id, detail = "Saving…", percent = -1)
+                        saved = copyToShared(name, part, ext, mimeFor(ext))
                     }
                     else -> {
                         // Separate sound file (Instagram/Facebook), or sound-only from a normal file.
-                        video = tmp("v")
-                        video.outputStream().buffered().use { o ->
-                            downloadResumable(http, spec.url, o, { b -> progress("video ${mb(b)}", b, resp.length) }, isCancelled, resp, input)
-                        }
+                        video = partFile(id, "v")
+                        Fetch.toFile(http, spec.url, video, resp, input, { b, t -> progress("video ${mb(b)}", b, t) }, isCancelled)
                         spec.audioUrl?.let { au ->
-                            audio = tmp("a")
-                            audio!!.outputStream().buffered().use { o ->
-                                downloadResumable(http, au, o, { b -> progress("sound ${mb(b)}", b, -1) }, isCancelled)
-                            }
+                            audio = partFile(id, "a")
+                            Fetch.toFile(http, au, audio!!, null, null, { b, t -> progress("sound ${mb(b)}", b, t) }, isCancelled)
                         }
                         if (spec.audioOnly && audio != null) { video = null } // the sound file alone is enough
                     }
@@ -198,9 +216,19 @@ class DownloadService : Service() {
             DownloadStore.update(id, DownloadStore.DONE, "Saved" + if (subtitleFiles.isNotEmpty()) " with ${subtitleFiles.size} subtitle file(s)" else "",
                 100, savedUri = uri?.toString() ?: "", savedName = saved.displayName, subs = subtitleFiles)
             notifyDone("Saved ${saved.displayName}", "Download/VidGrab", uri, id)
+            discardParts(this, id)
         } catch (e: CancelledException) {
-            DownloadStore.update(id, DownloadStore.CANCELLED, "Cancelled", -1)
-            notifyDone("Download cancelled", name, null, id)
+            if (paused.remove(id)) {
+                val pct = DownloadStore.get(id)?.percent ?: -1
+                val kept = partsDir(this).listFiles()?.any { it.name.startsWith("job_${id}_") } == true
+                DownloadStore.update(id, DownloadStore.PAUSED,
+                    (if (pct >= 0) "Paused at $pct%" else "Paused") + if (kept) ". Tap to resume." else ". Tap to start again.", pct)
+                nm.cancel(id.toInt())
+            } else {
+                DownloadStore.update(id, DownloadStore.CANCELLED, "Cancelled", -1)
+                notifyDone("Download cancelled", name, null, id)
+                discardParts(this, id)
+            }
         } catch (e: Exception) {
             val msg = e.message ?: e.javaClass.simpleName
             DebugLog.log("Job failed: ${e.javaClass.simpleName}: $msg")
@@ -290,6 +318,9 @@ class DownloadService : Service() {
             out.delete()
         }
     }
+
+    /** Where half-downloaded files wait: kept on pause and failure, so the download can continue. */
+    private fun partFile(id: Long, kind: String) = File(partsDir(this), "job_${id}_$kind.part")
 
     private fun finishOne() {
         currentId = 0L
@@ -444,6 +475,18 @@ class DownloadService : Service() {
         private val nextId = AtomicInteger(100)
 
         const val ACTION_CANCEL = "app.vidgrab.CANCEL"
+        const val ACTION_PAUSE = "app.vidgrab.PAUSE"
+
+        fun partsDir(ctx: Context) = File(ctx.getExternalFilesDir(null) ?: ctx.filesDir, "parts").apply { mkdirs() }
+
+        /** Deletes [id]'s half-downloaded files (when it's done, cancelled or removed from the list). */
+        fun discardParts(ctx: Context, id: Long) {
+            partsDir(ctx).listFiles()?.filter { it.name.startsWith("job_${id}_") }?.forEach { it.delete() }
+        }
+
+        fun pause(ctx: Context, id: Long) {
+            ctx.startService(Intent(ctx, DownloadService::class.java).setAction(ACTION_PAUSE).putExtra(EXTRA_ID, id))
+        }
         const val EXTRA_ID = "id"
 
         /** Records the job in the history and starts it. */

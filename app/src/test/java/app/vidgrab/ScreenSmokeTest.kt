@@ -50,6 +50,22 @@ class ScreenSmokeTest {
         assertFalse(Robolectric.buildActivity(HistoryActivity::class.java, bm).setup().get().isFinishing)
     }
 
+    @Test fun browserFindBarOpensAndCloses() {
+        val intent = Intent(ctx, BrowserActivity::class.java).putExtra(BrowserActivity.EXTRA_URL, "https://example.test/page")
+        val a = Robolectric.buildActivity(BrowserActivity::class.java, intent).setup().get()
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        assertFalse(a.isFinishing)
+        val bar = a.findViewById<android.view.View>(R.id.find_bar)
+        assertTrue(bar.visibility == android.view.View.GONE)
+        BrowserActivity::class.java.getDeclaredMethod("openFind").apply { isAccessible = true }.invoke(a)
+        assertTrue(bar.visibility == android.view.View.VISIBLE)
+        a.findViewById<android.widget.EditText>(R.id.find_text).setText("chickpeas")
+        a.findViewById<android.view.View>(R.id.find_next).performClick()
+        @Suppress("DEPRECATION") a.onBackPressed()
+        assertTrue(bar.visibility == android.view.View.GONE)
+        assertFalse(a.isFinishing)
+    }
+
     @Test fun crashReportIsKeptAndCleared() {
         CrashLog.record(ctx, "main", IllegalStateException("test crash"))
         val text = CrashLog.text(ctx)

@@ -71,6 +71,8 @@ object DownloadStore {
     const val DONE = "done"
     const val FAILED = "failed"
     const val CANCELLED = "cancelled"
+    /** Stopped on request; what was downloaded is kept, and Resume continues from there. */
+    const val PAUSED = "paused"
 
     class Entry(
         val id: Long,
@@ -83,6 +85,8 @@ object DownloadStore {
         @Volatile var savedName: String? = null,
         /** Subtitle files saved with the video: (language, content address). */
         @Volatile var subs: List<Pair<String, String>> = emptyList(),
+        /** Place in the download queue: the waiting entry with the smallest value goes next. */
+        @Volatile var order: Long = id,
     ) {
         val active get() = status == QUEUED || status == WAITING || status == RUNNING
 
@@ -91,6 +95,7 @@ object DownloadStore {
             put("status", status); put("detail", detail); put("percent", percent)
             put("savedUri", savedUri); put("savedName", savedName)
             put("subs", JSONArray().apply { subs.forEach { put(JSONObject().put("lang", it.first).put("uri", it.second)) } })
+            put("order", order)
         }
     }
 
@@ -114,6 +119,7 @@ object DownloadStore {
                     o.getString("status"), o.optString("detail"), o.optInt("percent", -1),
                     o.optStringOrNull("savedUri"), o.optStringOrNull("savedName"),
                 )
+                e.order = o.optLong("order", e.id)
                 o.optJSONArray("subs")?.let { a ->
                     e.subs = (0 until a.length()).map { a.getJSONObject(it).let { s -> s.optString("lang") to s.getString("uri") } }
                 }
@@ -151,6 +157,7 @@ object DownloadStore {
             DONE -> "✅ Saved “${e.savedName}”"
             FAILED -> "❌ “${e.spec.title}” failed: ${e.detail}"
             CANCELLED -> "Download cancelled."
+            PAUSED -> "Paused “${e.spec.title}”"
             else -> latestStatus
         }
         if (status != null || savedUri != null || subs != null) persist()
@@ -162,8 +169,38 @@ object DownloadStore {
         persist(); notifyChanged()
     }
 
+    /* -------------------------------- queue -------------------------------- */
+
+    /** Waiting entries, next first. */
+    @Synchronized fun queue(): List<Entry> = entries.filter { it.status == QUEUED }.sortedBy { it.order }
+
+    /** The entry to download next, or null when nothing is waiting. */
+    fun nextQueued(): Entry? = queue().firstOrNull()
+
+    /** 1 for the next one in line, 2 for the one after, ...; 0 when [id] isn't waiting. */
+    fun queuePosition(id: Long): Int = queue().indexOfFirst { it.id == id } + 1
+
+    /** Puts [id] at the back of the line, waiting. */
+    fun requeue(id: Long) {
+        val e = get(id) ?: return
+        synchronized(this) { e.order = (entries.maxOfOrNull { it.order } ?: 0) + 1 }
+        update(id, QUEUED, "Waiting in line", -1)
+    }
+
+    /** Swaps [id] with the waiting entry before it ([up]) or after it. Returns false at either end. */
+    fun move(id: Long, up: Boolean): Boolean {
+        val q = queue()
+        val i = q.indexOfFirst { it.id == id }
+        val j = if (up) i - 1 else i + 1
+        if (i < 0 || j !in q.indices) return false
+        synchronized(this) { val t = q[i].order; q[i].order = q[j].order; q[j].order = t }
+        persist(); notifyChanged()
+        return true
+    }
+
     fun clearFinished() {
-        synchronized(this) { entries.removeAll { !it.active } }
+        // Paused downloads aren't finished: they stay.
+        synchronized(this) { entries.removeAll { !it.active && it.status != PAUSED } }
         persist(); notifyChanged()
     }
 

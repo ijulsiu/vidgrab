@@ -98,6 +98,9 @@ class BrowserActivity : Activity() {
     private var dnsReady = false
     private var customView: View? = null
     private var customCallback: WebChromeClient.CustomViewCallback? = null
+    private lateinit var findBar: View
+    private lateinit var findText: EditText
+    private lateinit var findCount: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -124,6 +127,10 @@ class BrowserActivity : Activity() {
         tabsPanel = findViewById(R.id.tabs_panel)
         tabsList = findViewById(R.id.tabs_list)
         fullscreen = findViewById(R.id.fullscreen)
+        findBar = findViewById(R.id.find_bar)
+        findText = findViewById(R.id.find_text)
+        findCount = findViewById(R.id.find_count)
+        setUpFind()
 
         address.setOnEditorActionListener { _, id, _ -> if (id == EditorInfo.IME_ACTION_GO) { go(address.text.toString()); true } else false }
         address.setOnFocusChangeListener { _, has -> if (!has) showAddress() else if (tab.url.isNotEmpty()) address.setText(tab.url) }
@@ -184,6 +191,7 @@ class BrowserActivity : Activity() {
         when {
             customView != null -> exitFullscreen()
             tabsPanel.visibility == View.VISIBLE -> showTabs(false)
+            findBar.visibility == View.VISIBLE -> closeFind()
             web != null && container.visibility == View.VISIBLE && web.canGoBack() -> {
                 tab.error = null
                 showError(tab)
@@ -290,6 +298,7 @@ class BrowserActivity : Activity() {
     /** Puts the front tab's page (or the start page) on screen and the address, bars and counts in step. */
     private fun showTab() {
         val t = tab
+        if (::findBar.isInitialized) closeFind()
         for (k in 0 until container.childCount) {
             val v = container.getChildAt(k)
             v.visibility = if (v === t.web) View.VISIBLE else View.GONE
@@ -382,6 +391,7 @@ class BrowserActivity : Activity() {
             m.menu.add(Menu.NONE, 3, 3, "Copy link")
             m.menu.add(Menu.NONE, 4, 4, "Share link")
             m.menu.add(Menu.NONE, 7, 5, if (Bookmarks.has(tab.url)) "Remove bookmark" else "Add bookmark")
+            m.menu.add(Menu.NONE, 12, 5, "Find in page")
             m.menu.add(Menu.NONE, 8, 6, "Desktop site").apply { isCheckable = true; isChecked = tab.desktop }
         }
         m.menu.add(Menu.NONE, 9, 7, "Bookmarks")
@@ -398,6 +408,7 @@ class BrowserActivity : Activity() {
                 7 -> toggleBookmark()
                 10 -> goHome()
                 11 -> clearCachedPages()
+                12 -> openFind()
                 9 -> openBookmarks()
                 8 -> setDesktop(tab, !tab.desktop)
                 6 -> PrivateDns.choose(this) {
@@ -458,12 +469,95 @@ class BrowserActivity : Activity() {
         toast("Link copied")
     }
 
-    /** Long-pressing a link: open it in a new tab or copy it. */
-    private fun linkMenu(url: String) {
+    /** Long-pressing a link: open it in a new tab or copy it. With [image], a picture inside the link: save it too. */
+    private fun linkMenu(url: String?, image: String? = null) {
+        val items = ArrayList<Pair<String, () -> Unit>>()
+        if (url != null) {
+            items += "Open in new tab" to { openBehind(url) }
+            items += "Copy link" to { copy(url) }
+        }
+        if (image != null) {
+            items += "Save image" to { saveImage(image) }
+            items += "Copy image address" to { copy(image) }
+        }
+        if (items.isEmpty()) return
         AlertDialog.Builder(this)
-            .setTitle(url)
-            .setItems(arrayOf("Open in new tab", "Copy link")) { _, i -> if (i == 0) openBehind(url) else copy(url) }
+            .setTitle(url ?: image)
+            .setItems(items.map { it.first }.toTypedArray()) { _, i -> items[i].second() }
             .show()
+    }
+
+    /** Long-press > Save image: saved to Download/VidGrab like a photo post, with the page's cookies so signed-in pictures work. */
+    private fun saveImage(url: String) {
+        val page = tab.url
+        val h = LinkedHashMap<String, String>()
+        h["User-Agent"] = tab.agent.ifEmpty { tab.web?.settings?.userAgentString.orEmpty() }
+        if (page.startsWith("http")) h["Referer"] = page
+        CookieManager.getInstance().getCookie(url)?.let { if (it.isNotBlank()) h["Cookie"] = it }
+        val title = tab.web?.title?.takeIf { it.isNotBlank() && !it.startsWith("http") }
+            ?: Uri.parse(url).lastPathSegment?.substringBeforeLast('.')?.takeIf { it.isNotBlank() }
+            ?: "Image"
+        DownloadService.enqueue(this, JobSpec(url, null, title, page.ifEmpty { url }, h.filterValues { it.isNotEmpty() }, thumb = url, photo = true))
+        DebugLog.log("Saving an image from ${DebugLog.clean(page)}")
+        toast("Saving the image to Download/VidGrab")
+    }
+
+    /* ---------------------------- find in page ----------------------------- */
+
+    private fun setUpFind() {
+        findText.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: android.text.Editable?) { find(s?.toString().orEmpty()) }
+        })
+        findText.setOnEditorActionListener { _, id, _ ->
+            if (id == EditorInfo.IME_ACTION_SEARCH) { tab.web?.findNext(true); true } else false
+        }
+        findText.setOnKeyListener { _, code, ev ->
+            if (ev.action != android.view.KeyEvent.ACTION_DOWN) return@setOnKeyListener false
+            when (code) {
+                android.view.KeyEvent.KEYCODE_ESCAPE -> { closeFind(); true }
+                android.view.KeyEvent.KEYCODE_ENTER -> { tab.web?.findNext(!ev.isShiftPressed); true }
+                else -> false
+            }
+        }
+        findViewById<View>(R.id.find_prev).setOnClickListener { tab.web?.findNext(false) }
+        findViewById<View>(R.id.find_next).setOnClickListener { tab.web?.findNext(true) }
+        findViewById<View>(R.id.find_close).setOnClickListener { closeFind() }
+    }
+
+    private fun openFind() {
+        val web = tab.web ?: return
+        web.setFindListener { active, count, done -> if (done) showFindCount(active, count) }
+        findBar.visibility = View.VISIBLE
+        findText.requestFocus()
+        findText.selectAll()
+        getSystemService(InputMethodManager::class.java).showSoftInput(findText, 0)
+        find(findText.text.toString())
+    }
+
+    private fun find(text: String) {
+        val web = tab.web ?: return
+        if (text.isEmpty()) { web.clearMatches(); findCount.text = ""; return }
+        web.findAllAsync(text)
+    }
+
+    /** "3 of 12", or "No matches"; the count is read out by TalkBack too. */
+    private fun showFindCount(active: Int, count: Int) {
+        if (findBar.visibility != View.VISIBLE) return
+        findCount.text = when {
+            findText.text.isEmpty() -> ""
+            count == 0 -> "No matches"
+            else -> "${active + 1} of $count"
+        }
+    }
+
+    private fun closeFind() {
+        if (findBar.visibility != View.VISIBLE) return
+        findBar.visibility = View.GONE
+        tabs.forEach { it.web?.clearMatches(); it.web?.setFindListener(null) }
+        findCount.text = ""
+        getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(findText.windowToken, 0)
     }
 
     /* ----------------------------- start page ------------------------------ */
@@ -686,13 +780,20 @@ class BrowserActivity : Activity() {
                     link != null
                 }
                 WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE -> {
-                    // An image inside a link: ask the page for the link's own address.
+                    // An image inside a link: ask the page for the link's own address and the picture's.
                     val msg = Handler(Looper.getMainLooper()) { m: Message ->
-                        m.data.getString("url")?.takeIf { it.startsWith("http") }?.let { linkMenu(it) }
+                        val link = m.data.getString("url")?.takeIf { it.startsWith("http") }
+                        val img = (m.data.getString("src") ?: hit.extra)?.takeIf { it.startsWith("http") }
+                        linkMenu(link, img)
                         true
                     }.obtainMessage()
                     web.requestFocusNodeHref(msg)
                     true
+                }
+                WebView.HitTestResult.IMAGE_TYPE -> {
+                    val img = hit.extra?.takeIf { it.startsWith("http") }
+                    img?.let { linkMenu(null, it) }
+                    img != null
                 }
                 else -> false
             }

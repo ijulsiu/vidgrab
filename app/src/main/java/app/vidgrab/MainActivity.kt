@@ -50,6 +50,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         Prefs.init(this)
         DownloadStore.init(this)
+        Watch.init(this)
         setContentView(R.layout.activity_main)
         url = findViewById(R.id.url)
         find = findViewById(R.id.find)
@@ -214,19 +215,40 @@ class MainActivity : Activity() {
 
     private fun tap(e: DownloadStore.Entry) {
         val uri = savedUri(e)
-        if (e.status == DownloadStore.DONE && uri != null) play(e) else options(e)
+        when {
+            e.status == DownloadStore.DONE && uri != null -> play(e)
+            e.status == DownloadStore.PAUSED -> DownloadService.start(this, e.id)
+            else -> options(e)
+        }
     }
 
     private fun options(e: DownloadStore.Entry) {
         val uri = savedUri(e)
         val items = ArrayList<Pair<String, () -> Unit>>()
         when {
-            e.active -> items += (if (e.spec.convert != null) "Cancel conversion" else "Cancel download") to { DownloadService.cancel(this, e.id) }
+            e.active -> {
+                if (e.status == DownloadStore.QUEUED) {
+                    val q = DownloadStore.queue()
+                    val at = q.indexOfFirst { it.id == e.id }
+                    if (at > 0) items += "Move up in the queue" to { DownloadStore.move(e.id, up = true) }
+                    if (at in 0 until q.lastIndex) items += "Move down in the queue" to { DownloadStore.move(e.id, up = false) }
+                }
+                if (e.spec.convert == null) items += "Pause" to { DownloadService.pause(this, e.id) }
+                items += (if (e.spec.convert != null) "Cancel conversion" else "Cancel download") to { DownloadService.cancel(this, e.id) }
+            }
+            e.status == DownloadStore.PAUSED -> {
+                items += "Resume" to { DownloadService.start(this, e.id) }
+                items += "Remove from list" to { forget(e) }
+            }
             e.status == DownloadStore.DONE && uri != null -> {
                 items += (if (e.spec.photo) "View" else "Play") to { play(e) }
                 items += "Open in another app" to { openFile(uri) }
                 items += "Share" to { share(uri, e.spec.caption) }
                 if (!e.spec.photo) items += "Convert" to { ConvertDialog.show(this, e) }
+                if (!e.spec.photo) {
+                    val seen = Watch.get(e.id).watched
+                    items += (if (seen) "Mark as not watched" else "Mark as watched") to { Watch.setWatched(e.id, !seen); render() }
+                }
                 if (!e.spec.caption.isNullOrBlank()) {
                     items += "Copy caption" to { copyCaption(e.spec.caption) }
                     items += "Show caption" to { showCaption(e.spec.caption) }
@@ -307,6 +329,8 @@ class MainActivity : Activity() {
 
     private fun forget(e: DownloadStore.Entry) {
         Thumbs.forget(this, e.id)
+        Watch.forget(e.id)
+        DownloadService.discardParts(this, e.id)
         DownloadStore.remove(e.id)
     }
 
@@ -377,11 +401,18 @@ class MainActivity : Activity() {
         val site = Ui.siteName(e.spec.pageUrl)
         h.site.text = site
         h.site.visibility = if (site.isEmpty()) View.GONE else View.VISIBLE
+        val seen = if (e.status == DownloadStore.DONE && !e.spec.photo) Watch.get(e.id) else null
         h.meta.text = when (e.status) {
-            DownloadStore.DONE -> DateUtils.getRelativeTimeSpanString(e.created).toString()
+            DownloadStore.DONE -> listOfNotNull(
+                DateUtils.getRelativeTimeSpanString(e.created).toString(),
+                if (seen?.watched == true) "Watched" else seen?.left(),
+            ).joinToString(" · ")
             DownloadStore.FAILED -> "Didn't finish. Tap to try again."
             DownloadStore.CANCELLED -> "Cancelled"
-            DownloadStore.QUEUED -> "Waiting to start"
+            DownloadStore.QUEUED -> DownloadStore.queuePosition(e.id).let { n ->
+                if (n <= 1) "Next in line" else "Waiting, number $n in line"
+            }
+            DownloadStore.PAUSED -> e.detail.ifEmpty { "Paused. Tap to resume." }
             else -> e.detail.ifEmpty { "Starting" }
         }
         h.frame.contentDescription = when {
@@ -397,6 +428,16 @@ class MainActivity : Activity() {
             h.line.visibility = View.VISIBLE
             h.line.isIndeterminate = e.status != DownloadStore.RUNNING || e.percent < 0
             if (!h.line.isIndeterminate) h.line.setProgress(e.percent, same)
+        } else if (e.status == DownloadStore.PAUSED && e.percent >= 0) {
+            // Paused: the line stays where the download stopped.
+            h.line.visibility = View.VISIBLE
+            h.line.isIndeterminate = false
+            h.line.setProgress(e.percent, false)
+        } else if (seen != null && seen.fraction > 0f) {
+            // After watching: how far you got, full once watched.
+            h.line.visibility = View.VISIBLE
+            h.line.isIndeterminate = false
+            h.line.setProgress(Math.round(seen.fraction * 100), false)
         } else {
             h.line.visibility = View.GONE
         }

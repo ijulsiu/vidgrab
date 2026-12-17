@@ -25,6 +25,22 @@ that play plain MP4 or HLS video in the browser.
 - **Settings** has the default quality, Wi-Fi only, captions, subtitles, file names, and **Show debug info** for
   reporting a site that doesn't work (no cookies or passwords in it).
 
+## What's in 4.0
+- **Picks up where you stopped**: videos a minute or longer reopen at the spot you left them, with a
+  "Start over" button for a few seconds. A video counts as watched once you reach 90% (or the last 10 seconds).
+  Library tiles say "Watched" or how much is left, and the red line under each one shows how far you got.
+  Hold a saved video for Mark as watched / not watched.
+- **Player gestures**: double-tap the left or right side to skip back or ahead 10 seconds (tap again to add
+  more), double-tap the middle to pause. Swipe up or down on the left edge for brightness, on the right edge for
+  volume. Next and previous now swipe from the middle of the screen only.
+- **Faster downloads**: files of 8 MB or more are fetched over 4 connections at once when the server allows it,
+  and fall back to one connection when it doesn't.
+- **Queue controls**: hold a download to Pause it, or move a waiting one up or down the queue. Paused file
+  downloads keep what they already fetched and continue from there when you tap them. Streams (HLS, DASH)
+  start again from the beginning when resumed.
+- **Find in page**: browser menu > Find in page, with a match count and previous/next. Back or Done closes it.
+- **Save image**: hold any picture in the browser to save it to Download/VidGrab, or copy its address.
+
 ## What's in 3.10.3
 - **No pointless reloads**: once a site is seen sending expired video addresses even on a fresh load (Pornhub's
   page 2 onward does this: its own servers hand out an old copy), VidGrab stops reloading that site's pages

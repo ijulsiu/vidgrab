@@ -175,6 +175,37 @@
             tools:text="Add the chickpeas and blend"
             tools:visibility="visible" />
 
+        <!-- Shows what a swipe or double-tap did: "Volume 60%", "+10 s". -->
+        <TextView
+            android:id="@+id/gesture_label"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:accessibilityLiveRegion="polite"
+            android:background="@drawable/stamp"
+            android:fontFeatureSettings="tnum"
+            android:paddingStart="16dp"
+            android:paddingTop="10dp"
+            android:paddingEnd="16dp"
+            android:paddingBottom="10dp"
+            android:textColor="#FFFFFF"
+            android:textSize="18sp"
+            android:visibility="gone"
+            tools:text="Volume 60%"
+            tools:visibility="visible" />
+
+        <!-- After picking up where you left off: one tap goes back to the beginning. -->
+        <Button
+            android:id="@+id/start_over"
+            style="@style/Btn.Plain"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top|center_horizontal"
+            android:layout_marginTop="12dp"
+            android:visibility="gone"
+            tools:text="Resumed at 3:21 · Start over"
+            tools:visibility="visible" />
+
         <LinearLayout
             android:id="@+id/play_error_box"
             android:layout_width="wrap_content"

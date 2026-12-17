@@ -345,6 +345,80 @@
                 android:minWidth="112dp"
                 android:text="Save" />
         </LinearLayout>
+
+        <!-- Find in page: sits at the bottom, right above the keyboard. -->
+        <LinearLayout
+            android:id="@+id/find_bar"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@color/surface"
+            android:gravity="center_vertical"
+            android:paddingStart="12dp"
+            android:paddingTop="8dp"
+            android:paddingEnd="4dp"
+            android:paddingBottom="8dp"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="48dp"
+                android:layout_weight="1"
+                android:addStatesFromChildren="true"
+                android:background="@drawable/field"
+                android:gravity="center_vertical">
+
+                <EditText
+                    android:id="@+id/find_text"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:autofillHints=""
+                    android:background="@null"
+                    android:hint="Find in page"
+                    android:imeOptions="actionSearch"
+                    android:inputType="text"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="4dp"
+                    android:singleLine="true"
+                    android:textColor="@color/text"
+                    android:textColorHint="@color/text_dim"
+                    android:textSize="15sp" />
+
+                <TextView
+                    android:id="@+id/find_count"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:accessibilityLiveRegion="polite"
+                    android:fontFeatureSettings="tnum"
+                    android:paddingEnd="12dp"
+                    android:textColor="@color/text_dim"
+                    android:textSize="13sp"
+                    tools:text="3 of 12" />
+            </LinearLayout>
+
+            <Button
+                android:id="@+id/find_prev"
+                style="@style/Btn.Text"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:contentDescription="Previous match"
+                android:text="▲" />
+
+            <Button
+                android:id="@+id/find_next"
+                style="@style/Btn.Text"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:contentDescription="Next match"
+                android:text="▼" />
+
+            <Button
+                android:id="@+id/find_close"
+                style="@style/Btn.Text"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Done" />
+        </LinearLayout>
     </LinearLayout>
 
     <!-- Open tabs. -->

@@ -411,6 +411,8 @@ fun downloadResumable(
     first: Http.Response? = null,
     firstStream: InputStream? = null,
     maxResumes: Int = 6,
+    /** Bytes of the file already saved before this call (the request was for the rest). */
+    startAt: Long = 0,
 ): Long {
     var written = 0L
     var resp = first ?: http.open(url)
@@ -438,7 +440,7 @@ fun downloadResumable(
             resp.close()
             if (++resumes > maxResumes) throw e
             Thread.sleep(1500L * resumes)
-            val again = try { http.openFrom(url, written) } catch (e2: IOException) { if (resumes >= maxResumes) throw e2 else continue }
+            val again = try { http.openFrom(url, startAt + written) } catch (e2: IOException) { if (resumes >= maxResumes) throw e2 else continue }
             if (again.conn.responseCode != 206) {
                 again.close()
                 throw IOException("Connection lost and the server can't continue the download")

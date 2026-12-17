@@ -57,6 +57,10 @@ class PlayerActivity : Activity() {
     private lateinit var errorBox: View
     private lateinit var convertButton: Button
     private lateinit var playerPrefs: SharedPreferences
+    private lateinit var gestureLabel: TextView
+    private lateinit var startOver: Button
+    /** The video item on screen has loaded, so its position and length can be read. */
+    private var prepared = false
 
     private val io = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
@@ -95,6 +99,9 @@ class PlayerActivity : Activity() {
         errorBox = findViewById(R.id.play_error_box)
         convertButton = findViewById(R.id.convert)
         playerPrefs = getSharedPreferences("player", Context.MODE_PRIVATE)
+        gestureLabel = findViewById(R.id.gesture_label)
+        startOver = findViewById(R.id.start_over)
+        Watch.init(this)
 
         items = playable()
         val id = intent.getLongExtra(EXTRA_ID, 0)
@@ -108,8 +115,12 @@ class PlayerActivity : Activity() {
         video.setOnPreparedListener { mp ->
             spinner.visibility = View.GONE
             mp.isLooping = true
+            prepared = true
             if (resumeAt > 0) { video.seekTo(resumeAt); resumeAt = 0 }
+            else offerResume(mp.duration.toLong())
             video.start()
+            main.removeCallbacks(watchTick)
+            main.postDelayed(watchTick, 1000)
         }
         video.setOnErrorListener { _, _, _ ->
             spinner.visibility = View.GONE
@@ -117,6 +128,11 @@ class PlayerActivity : Activity() {
             findViewById<View>(R.id.play_fix).visibility = View.VISIBLE
             errorBox.visibility = View.VISIBLE
             true
+        }
+        startOver.setOnClickListener {
+            video.seekTo(0)
+            startOver.visibility = View.GONE
+            items.getOrNull(index)?.let { Watch.save(it.id, 0, video.duration.toLong()) }
         }
         findViewById<Button>(R.id.play_fix).setOnClickListener { ConvertDialog.show(this, items[index]) }
         convertButton.setOnClickListener { ConvertDialog.show(this, items[index]) }
@@ -144,14 +160,17 @@ class PlayerActivity : Activity() {
 
     override fun onPause() {
         resumeAt = video.currentPosition
+        rememberPosition()
         video.pause()
         main.removeCallbacks(subtitleTick)
+        main.removeCallbacks(watchTick)
         super.onPause()
     }
 
     override fun onResume() {
         super.onResume()
         if (::controller.isInitialized && video.isVisible() && resumeAt > 0) { video.seekTo(resumeAt); video.start(); resumeAt = 0 }
+        if (prepared) { main.removeCallbacks(watchTick); main.postDelayed(watchTick, 1000) }
         if (cues.isNotEmpty()) { main.removeCallbacks(subtitleTick); main.post(subtitleTick) }
     }
 
@@ -174,24 +193,193 @@ class PlayerActivity : Activity() {
             if (abs(vy) < abs(vx) * 1.5f || abs(vy) < 800) return false
             // Over the caption, an up/down swipe scrolls it instead.
             if (e1 != null && e1.y > stage.bottom) return false
+            // The sides of a video are for brightness and volume; next and previous are swiped in the middle.
+            if (zone != 0 && videoShown()) return false
             return if (vy < 0) step(1) else step(-1)
+        }
+
+        /** Double-tap: left side back 10 seconds, right side ahead 10, middle pauses or plays. */
+        override fun onDoubleTap(e: MotionEvent): Boolean {
+            if (!videoShown() || !prepared) return false
+            val r = stageRect()
+            if (!r.contains(e.rawX.toInt(), e.rawY.toInt())) return false
+            val fx = (e.rawX - r.left) / r.width()
+            when {
+                fx < 0.4f -> skip(-10_000)
+                fx > 0.6f -> skip(10_000)
+                else -> if (video.isPlaying) { video.pause(); label("Paused") } else { video.start(); label("Playing") }
+            }
+            return true
         }
     }) }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (sideGesture(ev)) return true
         swipe.onTouchEvent(ev)
         return super.dispatchTouchEvent(ev)
     }
+
+    /* ------------------------------- gestures ------------------------------ */
+
+    /** Where the current touch began on the video: -1 left side (brightness), 1 right side (volume), 0 elsewhere. */
+    private var zone = 0
+    private var adjusting = false
+    private var downY = 0f
+    private var downX = 0f
+    private var startLevel = 0f
+    private val slop by lazy { android.view.ViewConfiguration.get(this).scaledTouchSlop }
+
+    private fun videoShown() = items.getOrNull(index)?.spec?.photo == false && video.isVisible()
+
+    private fun stageRect() = android.graphics.Rect().also { stage.getGlobalVisibleRect(it) }
+
+    /** Up and down drags on the left third set the brightness, on the right third the volume. */
+    private fun sideGesture(ev: MotionEvent): Boolean {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                adjusting = false
+                downX = ev.rawX
+                downY = ev.rawY
+                val r = stageRect()
+                zone = if (!videoShown() || !r.contains(ev.rawX.toInt(), ev.rawY.toInt()) || r.width() == 0) 0 else {
+                    val fx = (ev.rawX - r.left) / r.width()
+                    if (fx < 0.35f) -1 else if (fx > 0.65f) 1 else 0
+                }
+                return false
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (zone == 0) return false
+                if (!adjusting) {
+                    val dy = ev.rawY - downY
+                    if (abs(dy) < slop * 2 || abs(dy) < abs(ev.rawX - downX) * 1.5f) return false
+                    adjusting = true
+                    downY = ev.rawY
+                    startLevel = if (zone < 0) brightness() else volume()
+                    // Let the video and the swipe detector know this touch is ours now.
+                    val cancel = MotionEvent.obtain(ev).apply { action = MotionEvent.ACTION_CANCEL }
+                    swipe.onTouchEvent(cancel)
+                    super.dispatchTouchEvent(cancel)
+                    cancel.recycle()
+                }
+                val h = stageRect().height().coerceAtLeast(1)
+                val level = (startLevel - (ev.rawY - downY) / h).coerceIn(0f, 1f)
+                if (zone < 0) setBrightness(level) else setVolume(level)
+                return true
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (!adjusting) return false
+                adjusting = false
+                hideLabelSoon()
+                return true
+            }
+        }
+        return adjusting
+    }
+
+    private fun brightness(): Float {
+        val b = window.attributes.screenBrightness
+        if (b >= 0) return b
+        return runCatching { android.provider.Settings.System.getInt(contentResolver, android.provider.Settings.System.SCREEN_BRIGHTNESS) / 255f }
+            .getOrDefault(0.5f)
+    }
+
+    private fun setBrightness(v: Float) {
+        window.attributes = window.attributes.apply { screenBrightness = v.coerceAtLeast(0.01f) }
+        label("Brightness ${Math.round(v * 100)}%", keep = true)
+    }
+
+    private val audio by lazy { getSystemService(android.media.AudioManager::class.java) }
+
+    private fun volume(): Float {
+        val max = audio.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        return audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC).toFloat() / max
+    }
+
+    private fun setVolume(v: Float) {
+        val max = audio.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC)
+        val step = Math.round(v * max)
+        if (step != audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC)) {
+            audio.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, step, 0)
+        }
+        label(if (step == 0) "Muted" else "Volume ${Math.round(step * 100f / max.coerceAtLeast(1))}%", keep = true)
+    }
+
+    /** Running total while double-taps keep coming, so three taps read "+30 s". */
+    private var skipTotal = 0L
+    private var lastSkip = 0L
+
+    private fun skip(by: Long) {
+        val now = android.os.SystemClock.uptimeMillis()
+        skipTotal = if (now - lastSkip < 1200 && (skipTotal > 0) == (by > 0)) skipTotal + by else by
+        lastSkip = now
+        val dur = video.duration.toLong()
+        val to = (video.currentPosition + by).coerceIn(0, if (dur > 1000) dur - 500 else Long.MAX_VALUE)
+        video.seekTo(to.toInt())
+        label((if (skipTotal > 0) "+" else "−") + "${abs(skipTotal) / 1000} s")
+    }
+
+    private val hideLabel = Runnable { gestureLabel.visibility = View.GONE }
+
+    /** Shows [text] in the middle of the video; it fades after a moment unless [keep] (a drag still going on). */
+    private fun label(text: String, keep: Boolean = false) {
+        gestureLabel.text = text
+        gestureLabel.visibility = View.VISIBLE
+        main.removeCallbacks(hideLabel)
+        if (!keep) main.postDelayed(hideLabel, 800)
+    }
+
+    private fun hideLabelSoon() {
+        main.removeCallbacks(hideLabel)
+        main.postDelayed(hideLabel, 600)
+    }
+
+    /* ------------------------------ resuming ------------------------------- */
+
+    /** Saves where the current video is, so it opens there next time; marks it watched near the end. */
+    private fun rememberPosition() {
+        val e = items.getOrNull(index) ?: return
+        if (!prepared || e.spec.photo) return
+        val dur = video.duration.toLong()
+        if (dur > 0) Watch.save(e.id, video.currentPosition.toLong(), dur)
+    }
+
+    /** Every second while playing: counts a video as watched once 90% of it has played (they loop). */
+    private val watchTick = object : Runnable {
+        override fun run() {
+            val e = items.getOrNull(index) ?: return
+            if (!prepared || e.spec.photo) return
+            val dur = video.duration.toLong()
+            if (dur > 0 && video.currentPosition >= dur * 9 / 10 && !Watch.get(e.id).watched) Watch.save(e.id, video.currentPosition.toLong(), dur)
+            main.postDelayed(this, 1000)
+        }
+    }
+
+    /** Opens a long video where you stopped last time, with a way back to the start. */
+    private fun offerResume(duration: Long) {
+        val e = items.getOrNull(index) ?: return
+        val saved = Watch.get(e.id)
+        if (saved.watched || saved.position < Watch.MIN_RESUME || duration < Watch.MIN_LENGTH || saved.position >= duration) return
+        video.seekTo(saved.position.toInt())
+        startOver.text = "Resumed at ${Ui.duration(saved.position)} · Start over"
+        startOver.visibility = View.VISIBLE
+        main.removeCallbacks(hideStartOver)
+        main.postDelayed(hideStartOver, 6000)
+    }
+
+    private val hideStartOver = Runnable { startOver.visibility = View.GONE }
 
     /** Keyboard and remote: page up/down move between items too. */
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean = when (keyCode) {
         KeyEvent.KEYCODE_PAGE_DOWN, KeyEvent.KEYCODE_MEDIA_NEXT -> step(1)
         KeyEvent.KEYCODE_PAGE_UP, KeyEvent.KEYCODE_MEDIA_PREVIOUS -> step(-1)
+        KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { if (videoShown() && prepared) skip(10_000); true }
+        KeyEvent.KEYCODE_MEDIA_REWIND -> { if (videoShown() && prepared) skip(-10_000); true }
         else -> super.onKeyDown(keyCode, event)
     }
 
     private fun step(by: Int): Boolean {
         val next = index + by
+        if (next in items.indices) rememberPosition()
         if (next !in items.indices) {
             Toast.makeText(this, if (by > 0) "That's the last one" else "That's the newest one", Toast.LENGTH_SHORT).show()
             return true
@@ -206,6 +394,11 @@ class PlayerActivity : Activity() {
         val e = items[index]
         val uri = Uri.parse(e.savedUri)
         controller.hide()
+        main.removeCallbacks(watchTick)
+        main.removeCallbacks(hideStartOver)
+        startOver.visibility = View.GONE
+        gestureLabel.visibility = View.GONE
+        prepared = false
         video.stopPlayback()
         errorBox.visibility = View.GONE
         still.setImageDrawable(null)
@@ -264,7 +457,7 @@ class PlayerActivity : Activity() {
         captionScroll.layoutParams = captionScroll.layoutParams.apply {
             height = if ((cap?.length ?: 0) > 280) (resources.displayMetrics.heightPixels * 0.22f).toInt() else android.view.ViewGroup.LayoutParams.WRAP_CONTENT
         }
-        position.text = if (items.size == 1) "" else "${index + 1} of ${items.size} · swipe up for the next"
+        position.text = if (items.size == 1) "" else "${index + 1} of ${items.size} · swipe up in the middle for the next"
         position.contentDescription = "${index + 1} of ${items.size}"
     }
 
