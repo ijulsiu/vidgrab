@@ -1063,6 +1063,50 @@ class FindActivity : Activity() {
               setInterval(scan, 1500);
               document.addEventListener('DOMContentLoaded', function(){ scan(true); });
               window.addEventListener('load', function(){ scan(true); });
+              // Android's WebView keeps only so many video players alive for the whole app, and a thumbnail
+              // page can make one per hover preview. Free them as soon as they're gone, or previews and
+              // players on later pages silently stop working.
+              function release(v){
+                try {
+                  if (v.isConnected) return;
+                  v.pause(); v.removeAttribute('src');
+                  var ss = v.querySelectorAll('source'); for (var i = 0; i < ss.length; i++) ss[i].removeAttribute('src');
+                  v.load();
+                } catch(e) {}
+              }
+              function later(v){ setTimeout(function(){ release(v); }, 3000); } // a video that is only being moved comes back first
+              try {
+                new MutationObserver(function(ms){
+                  for (var i = 0; i < ms.length; i++) {
+                    var rn = ms[i].removedNodes;
+                    for (var j = 0; j < rn.length; j++) {
+                      var n = rn[j];
+                      if (n.nodeType !== 1) continue;
+                      if (n.tagName === 'VIDEO') later(n);
+                      else if (n.getElementsByTagName) { var vs = n.getElementsByTagName('video'); for (var k = 0; k < vs.length; k++) later(vs[k]); }
+                    }
+                  }
+                }).observe(document, { childList: true, subtree: true });
+              } catch(e) {}
+              window.addEventListener('pagehide', function(ev){
+                if (ev.persisted) return; // kept for Back: leave it as it is
+                try {
+                  var vs = document.getElementsByTagName('video');
+                  for (var i = vs.length - 1; i >= 0; i--) { var v = vs[i]; v.pause(); v.removeAttribute('src'); v.load(); }
+                } catch(e) {}
+              });
+              // Video errors go to Settings > Debug info, so a site that won't play can be diagnosed.
+              var logged = 0;
+              document.addEventListener('error', function(ev){
+                try {
+                  var t = ev.target;
+                  if (!t || (t.tagName !== 'VIDEO' && t.tagName !== 'SOURCE') || logged > 20 || !window.VidGrab || !VidGrab.log) return;
+                  var v = t.tagName === 'SOURCE' ? t.parentNode : t;
+                  var er = v && v.error;
+                  logged++;
+                  VidGrab.log('video error ' + (er ? er.code + ' ' + (er.message || '') : '') + ' ' + String(t.currentSrc || t.src || '').split('?')[0].slice(0, 120));
+                } catch(e) {}
+              }, true);
               // Also nudge players inside iframes, where the page-level script can't reach.
               window.addEventListener('load', function(){
                 if (window.top === window) return;

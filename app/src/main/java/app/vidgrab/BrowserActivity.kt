@@ -666,6 +666,7 @@ class BrowserActivity : Activity() {
             }
 
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                DebugLog.log("Browse page: ${DebugLog.clean(url)} (Private DNS: ${PrivateDns.label()}, ad blocking ${if (Prefs.blockAds) "on" else "off"})")
                 t.loading = true
                 if (t === tab) setLoading(true)
             }
@@ -701,6 +702,16 @@ class BrowserActivity : Activity() {
                 if (t === tab) showProgress(t.progress)
             }
 
+            /** The browser's own media messages, such as "too many players", go to Settings > Debug info. */
+            override fun onConsoleMessage(m: android.webkit.ConsoleMessage): Boolean {
+                val text = m.message().orEmpty()
+                val media = Regex("WebMediaPlayer|MediaSource|video|play\\(\\)|autoplay|decode", RegexOption.IGNORE_CASE).containsMatchIn(text)
+                if (media && m.messageLevel() != android.webkit.ConsoleMessage.MessageLevel.LOG && logCount.incrementAndGet() <= 60) {
+                    DebugLog.log("Browse console ${m.messageLevel().name.lowercase()}: ${DebugLog.clean(text).take(200)}")
+                }
+                return false
+            }
+
             override fun onReceivedTitle(view: WebView, title: String?) {
                 if (title.isNullOrBlank()) return
                 t.title = title
@@ -731,12 +742,21 @@ class BrowserActivity : Activity() {
         }
     }
 
+    private val logCount = java.util.concurrent.atomic.AtomicInteger()
+
     private inner class Bridge(private val t: Tab) {
         @JavascriptInterface
         fun found(url: String?, frameUrl: String?) {
             if (url == null || !(url.startsWith("http://") || url.startsWith("https://"))) return
             if (MediaUtil.isSegment(url)) return
             onMedia(t, url, frameUrl?.takeIf { it.startsWith("http") }?.let { mapOf("Referer" to it) } ?: emptyMap())
+        }
+
+        /** Video errors reported by the page (see SNIFF_JS), for Settings > Debug info. */
+        @JavascriptInterface
+        fun log(msg: String?) {
+            if (msg.isNullOrBlank() || logCount.incrementAndGet() > 60) return
+            DebugLog.log("Browse: ${msg.take(200)}")
         }
     }
 

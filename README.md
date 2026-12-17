@@ -25,6 +25,13 @@ that play plain MP4 or HLS video in the browser.
 - **Settings** has the default quality, Wi-Fi only, captions, subtitles, file names, and **Show debug info** for
   reporting a site that doesn't work (no cookies or passwords in it).
 
+## What's in 3.9.1
+- **Previews on later pages**: Android's WebView keeps only a limited number of video players alive for the whole
+  app, and thumbnail pages can create one per hover preview. Browse now frees a page's players when you leave it,
+  and frees players a page removes, so previews and videos keep working page after page.
+- **Debug info** now records Browse's video errors and the pages opened (addresses without their query part), so a
+  site that still won't play can be diagnosed: Settings > Debug info > Copy.
+
 ## What's in 3.9
 - **Hover previews in Browse**: pages can now start their own videos, as in Chrome. Before, Android's WebView
   blocked a page's videos until you had tapped that page, so thumbnail previews stopped working on new pages.
