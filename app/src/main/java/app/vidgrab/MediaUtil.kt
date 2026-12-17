@@ -91,6 +91,7 @@ object MediaUtil {
      * A <video> element asks for its file with "Range: bytes=0-", which page assets don't.
      */
     fun looksLikeMediaRequest(url: String, headers: Map<String, String>?): Boolean {
+        if (isFrameImage(url)) return false
         if (looksLikeMedia(url)) return true
         val u = url.lowercase()
         val host = u.substringAfter("://").substringBefore('/').substringBefore(':')
@@ -119,8 +120,12 @@ object MediaUtil {
 
     fun isSegment(url: String): Boolean {
         val path = pathOf(url.lowercase())
-        return SEGMENT_EXT.any { path.endsWith(it) }
+        return SEGMENT_EXT.any { path.endsWith(it) } || isFrameImage(path)
     }
+
+    /** A picture cut from a video by an image server (Pornhub: .../original_1.mp4/plain/rs:fit:323:182/vts:620). */
+    private val FRAME_IMAGE = Regex("""\.(mp4|webm|m4v)/(.+/)?(plain|rs|resize|vts|ex|bg)(:|/)""")
+    fun isFrameImage(url: String) = FRAME_IMAGE.containsMatchIn(pathOf(url.lowercase()))
 
     fun isHls(url: String) = url.lowercase().contains("m3u8")
 

@@ -205,3 +205,24 @@ class SameVideoStreamsTest {
         org.junit.Assert.assertTrue(MediaUtil.sameVideoStreams("https://cdn.test/a/master.m3u8", 1020.0, "https://cdn.test/b/master.m3u8", 1020.4))
     }
 }
+
+class DebugReportTest {
+    @Test
+    fun longFoundListsAreSummed() {
+        val found = listOf("Stream, up to 1080p, 1 qualities https://a/1080/master.m3u8") +
+            (1..90).map { "360p, picture only https://ew.phncdn.com/v/$it/360P_360K_${it}_fb.mp4" } +
+            (1..80).map { "Video file, ${it} KB https://ev.phncdn.com/v/$it.mp4" }
+        val s = DebugLog.foundSummary(found)
+        org.junit.Assert.assertEquals(found.first(), s.first())
+        org.junit.Assert.assertTrue(s.size < 15)
+        org.junit.Assert.assertTrue(s.contains("... 82 more: 360p, picture only"))
+        org.junit.Assert.assertTrue(s.contains("... 80 more: Video file"))
+    }
+
+    @Test
+    fun framePicturesAreNotVideos() {
+        org.junit.Assert.assertTrue(MediaUtil.isSegment("https://pix-fl.phncdn.com/c6531/videos/202611/12/68845085/original_68845085.mp4/plain/ex:1:no/bg:0:0:0/rs:fit:258:145/vts:620"))
+        org.junit.Assert.assertFalse(MediaUtil.isSegment("https://em-h.phncdn.com/hls/videos/202611/17/1/1080P_4000K_1.mp4/master.m3u8"))
+        org.junit.Assert.assertFalse(MediaUtil.isSegment("https://ew.phncdn.com/c6541/videos/202611/03/67821245/360P_360K_67821245_fb.mp4"))
+    }
+}

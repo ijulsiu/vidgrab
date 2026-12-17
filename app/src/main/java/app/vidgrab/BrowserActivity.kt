@@ -28,6 +28,7 @@ import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
+import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
@@ -331,9 +332,7 @@ class BrowserActivity : Activity() {
         t.loading = true
         t.progress = 5
         if (t === tab) { setLoading(true); showProgress(5); showError(t) }
-        val web = webFor(t)
-        applyAgent(t, web, Uri.parse(u).host)
-        web.loadUrl(u)
+        webFor(t).loadUrl(u)
     }
 
     private fun updateTabCount() {
@@ -428,14 +427,16 @@ class BrowserActivity : Activity() {
         m.show()
     }
 
-    /** Pages refreshed for handing out expired video addresses, with the load that was refreshed: each page is reloaded once. */
-    private val staleRefreshed = HashMap<String, Int>()
-    /** Sites seen sending expired addresses even on a fresh load: reloading them can't help, so it isn't tried again. */
+    /** Expired-address handling per page: the step reached (1 cache cleared, 2 site data cleared) and the load it was taken on. */
+    private val staleStep = HashMap<String, Pair<Int, Int>>()
+    /** Sites seen sending expired addresses even after both steps: reloading them can't help, so it isn't tried again. */
     private val sitesSendStale = HashSet<String>()
 
     /**
-     * The page's videos are refused because their addresses expired before the page was shown, which means WebView
-     * showed a saved copy. Clears the saved copies (logins, history and bookmarks stay) and loads the page again, once.
+     * The page's videos are refused because their addresses expired before the page was shown, so they came from
+     * a copy saved on the phone. First clears WebView's saved pages and reloads; if a later load still has them,
+     * clears what the site stored itself (local storage, databases, offline copies) and reloads. Cookies stay, so
+     * logins do. Each step is taken once per page.
      */
     private fun refreshStale(t: Tab, load: Int) {
         val web = t.web ?: return
@@ -444,50 +445,58 @@ class BrowserActivity : Activity() {
         val site = Uri.parse(t.url).host.orEmpty()
         if (site in sitesSendStale) return
         val key = "${System.identityHashCode(t)} $page"
-        val refreshedAt = staleRefreshed[key]
-        if (refreshedAt != null) {
-            // A later load of the same page still has them: they aren't from WebView's cache.
-            if (load > refreshedAt && refreshedAt >= 0) {
-                val svc = MediaUtil.serviceOf(site)
-                // Other WebView-based downloader apps get fresh pages: try once with the identity they send.
-                if (!t.desktop && plainAgent.isNotEmpty() && svc !in Prefs.plainAgentSites && svc !in agentTried) {
-                    agentTried += svc
-                    Prefs.plainAgentSites = Prefs.plainAgentSites + svc
-                    staleRefreshed[key] = load
-                    applyAgent(t, web)
-                    DebugLog.log("Still expired video addresses after a fresh load of $page: trying $site again as a plain Android WebView, the identity other downloader apps send")
-                    web.clearCache(true)
-                    web.loadUrl(t.url) // a new load, so the new identity is used
-                    if (t === tab) toast("Trying this site with another browser identity")
-                    return
-                }
-                if (svc in Prefs.plainAgentSites) {
-                    Prefs.plainAgentSites = Prefs.plainAgentSites - svc
-                    applyAgent(t, web)
-                    DebugLog.log("Still expired as a plain Android WebView too, so the browser identity isn't the cause: $site goes back to the usual one")
-                }
-                staleRefreshed[key] = -1
-                sitesSendStale += site
-                DebugLog.log("Still expired video addresses after a fresh load of $page: the site itself sent them, so $site isn't reloaded for this again")
+        val (step, at) = staleStep[key] ?: (0 to -1)
+        if (step > 0 && load <= at) return // the reload asked for hasn't reported yet
+        when (step) {
+            0 -> {
+                staleStep[key] = 1 to load
+                DebugLog.log("Expired video addresses on $page: cleared cached pages and reloaded")
+                web.clearCache(true)
+                web.reload()
+                if (t === tab) toast("Reloading: this page was an out-of-date copy")
             }
-            return
+            1 -> {
+                staleStep[key] = 2 to load
+                clearSiteData(web, t.url) {
+                    DebugLog.log("Still expired after a fresh load of $page: cleared what $site stored on the phone (cookies kept) and reloaded")
+                    web.loadUrl(t.url)
+                }
+                if (t === tab) toast("Reloading: clearing this site's saved data (you stay logged in)")
+            }
+            else -> {
+                sitesSendStale += site
+                DebugLog.log("Still expired video addresses after clearing cached pages and $site's saved data: the site itself sent them, so $site isn't reloaded for this again")
+            }
         }
-        staleRefreshed[key] = load
-        DebugLog.log("Expired video addresses on $page: cleared cached pages and reloaded")
-        web.clearCache(true)
-        web.reload()
-        if (t === tab) toast("Reloading: this page was an out-of-date copy")
     }
 
-    /** Menu > Clear cached pages: drops WebView's saved copies of pages and files. Logins, history and bookmarks stay. */
+    /**
+     * Clears what [url]'s site stored through the page (local storage, databases, offline copies, service workers),
+     * logging first how much was there and how much of it holds video addresses. Cookies stay, so logins do.
+     */
+    private fun clearSiteData(web: WebView, url: String, then: () -> Unit) {
+        val u = Uri.parse(url)
+        val origin = "${u.scheme}://${u.host}"
+        web.evaluateJavascript(SITE_DATA_JS) { json ->
+            val found = runCatching { JSONArray("[$json]").optString(0) }.getOrNull().orEmpty()
+            DebugLog.log("Saved by ${u.host} before clearing: ${found.ifEmpty { "couldn't be read" }}")
+            WebStorage.getInstance().deleteOrigin(origin)
+            main.postDelayed(then, 500)
+        }
+    }
+
+    /** Menu > Clear cached pages: WebView's saved pages, and what the open site stored itself. Logins, history and bookmarks stay. */
     private fun clearCachedPages() {
-        tab.web?.clearCache(true)
-        staleRefreshed.clear()
+        val web = tab.web
+        web?.clearCache(true)
+        staleStep.clear()
         sitesSendStale.clear()
-        agentTried.clear()
-        DebugLog.log("Cached pages cleared from the menu")
-        toast("Cached pages cleared")
-        tab.web?.reload()
+        if (web == null || !tab.url.startsWith("http")) { toast("Cached pages cleared"); return }
+        clearSiteData(web, tab.url) {
+            DebugLog.log("Cached pages and ${Uri.parse(tab.url).host}'s saved data cleared from the menu")
+            web.reload()
+        }
+        toast("Cached pages and this site's saved data cleared. You stay logged in.")
     }
 
     private fun copy(url: String) {
@@ -720,29 +729,11 @@ class BrowserActivity : Activity() {
     }
 
     private var mobileAgent = ""
-    /** WebView's own identity, "wv" and all, as other WebView-based downloader apps send it. */
-    private var plainAgent = ""
-    /** Sites tried as a plain WebView in this session, so each is tried once. */
-    private val agentTried = HashSet<String>()
 
-    private fun plainSite(host: String?) = host != null && MediaUtil.serviceOf(host) in Prefs.plainAgentSites
-
-    /** Sets the identity the tab's pages are asked for with: desktop, plain WebView for [host] (see refreshStale), or Chrome. */
-    private fun applyAgent(t: Tab, web: WebView, host: String? = Uri.parse(t.url).host) {
+    private fun applyAgent(t: Tab, web: WebView) {
         if (mobileAgent.isEmpty()) mobileAgent = web.settings.userAgentString
-        val want = when {
-            t.desktop -> desktopAgent(mobileAgent)
-            plainSite(host) && plainAgent.isNotEmpty() -> plainAgent
-            else -> mobileAgent
-        }
-        if (web.settings.userAgentString != want) web.settings.userAgentString = want
-        t.agent = want
-    }
-
-    private fun identity(t: Tab) = when {
-        t.desktop -> "desktop"
-        t.agent == plainAgent && plainAgent.isNotEmpty() -> "plain WebView"
-        else -> "Chrome"
+        web.settings.userAgentString = if (t.desktop) desktopAgent(mobileAgent) else mobileAgent
+        t.agent = web.settings.userAgentString
     }
 
     /** Moves the address bar and its progress line below the page (Settings > Address bar at the bottom). */
@@ -804,7 +795,6 @@ class BrowserActivity : Activity() {
         // Let pages start videos themselves, like Chrome does: hover previews on video sites call play() without a tap,
         // and WebView otherwise refuses until you've tapped that page. Ad networks (the usual noisy autoplay) are blocked.
         s.mediaPlaybackRequiresUserGesture = false
-        if (plainAgent.isEmpty()) plainAgent = s.userAgentString
         // Same identity as the share panel, so sites see one browser and logins carry over.
         s.userAgentString = s.userAgentString.replace("; wv", "").replace(Regex("""Version/\S+ """), "")
         applyAgent(t, web)
@@ -853,12 +843,6 @@ class BrowserActivity : Activity() {
                     return true
                 }
                 if (request.isForMainFrame && t.error != null) { t.error = null; if (t === tab) showError(t) }
-                // Moving to or from a site visited as a plain WebView: switch identity before the page is asked for.
-                if (request.isForMainFrame && request.method.equals("GET", true) && !t.desktop) {
-                    val before = view.settings.userAgentString
-                    applyAgent(t, view, url.host)
-                    if (view.settings.userAgentString != before) { view.loadUrl(url.toString()); return true }
-                }
                 return false
             }
 
@@ -871,7 +855,7 @@ class BrowserActivity : Activity() {
             }
 
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
-                DebugLog.log("Browse page: ${DebugLog.clean(url)} (Private DNS: ${PrivateDns.label()}, ad blocking ${if (Prefs.blockAds) "on" else "off"}, identity ${identity(t)})")
+                DebugLog.log("Browse page: ${DebugLog.clean(url)} (Private DNS: ${PrivateDns.label()}, ad blocking ${if (Prefs.blockAds) "on" else "off"})")
                 t.loading = true
                 t.checked.clear()
                 t.pageHost = Uri.parse(url).host
@@ -1178,6 +1162,28 @@ class BrowserActivity : Activity() {
         private const val SEARCH = "https://duckduckgo.com/?q="
 
         /** A desktop Chrome identity with the same Chrome version as the phone's. */
+        /**
+         * Counts what the page's site keeps on the phone (only counts and whether a service worker serves the page,
+         * never the values), then drops its offline copies and service workers. WebStorage clears the rest.
+         */
+        private const val SITE_DATA_JS = """
+            (function(){
+              var out = [];
+              try { out.push('service worker ' + (navigator.serviceWorker && navigator.serviceWorker.controller ? 'yes' : 'no')); } catch(e) {}
+              try {
+                var n = localStorage.length, v = 0;
+                for (var i = 0; i < n; i++) {
+                  var x = localStorage.getItem(localStorage.key(i)) || '';
+                  if (/validto=|hdnea=|[?&](expires|exp|token)=|\.(mp4|m3u8)/i.test(x)) v++;
+                }
+                out.push('local storage ' + n + ' entries, ' + v + ' with video addresses');
+              } catch(e) { out.push('local storage unreadable'); }
+              try { if (navigator.serviceWorker) navigator.serviceWorker.getRegistrations().then(function(rs){ rs.forEach(function(r){ r.unregister(); }); }); } catch(e) {}
+              try { if (window.caches) caches.keys().then(function(ks){ ks.forEach(function(k){ caches.delete(k); }); }); } catch(e) {}
+              return out.join(', ');
+            })()
+        """
+
         fun desktopAgent(mobile: String): String {
             val chrome = Regex("""Chrome/([\d.]+)""").find(mobile)?.groupValues?.get(1) ?: "131.0.0.0"
             return "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/$chrome Safari/537.36"

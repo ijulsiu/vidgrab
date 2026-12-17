@@ -103,6 +103,7 @@ class FindActivity : Activity() {
     private val coveredStreams: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
 
     private val candidates = LinkedHashMap<String, Candidate>()
+    private var filesLogged = 0
     private var pageUrl: String = ""
     private var pageTitle: String = ""
     /** Services the page may navigate within (the link's own, plus mirrors it redirected to). */
@@ -514,7 +515,8 @@ class FindActivity : Activity() {
             replaced.forEach { candidates.remove(it.url) }
             candidates[url] = c
         }
-        DebugLog.log("Found $kind ${DebugLog.clean(url)}" + if (replaced.isNotEmpty()) " (replaces ${replaced.size} in the same folder)" else "")
+        // Long thumbnail pages find hundreds of files: log the first few so the rest of the log survives.
+        if (kind != Kind.FILE || ++filesLogged <= 10) DebugLog.log("Found $kind ${DebugLog.clean(url)}" + if (replaced.isNotEmpty()) " (replaces ${replaced.size} in the same folder)" else "")
         main.post {
             replaced.forEach { r -> r.row?.let { foundList.removeView(it) } }
             addCandidateRow(c)

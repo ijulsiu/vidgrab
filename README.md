@@ -25,6 +25,20 @@ that play plain MP4 or HLS video in the browser.
 - **Settings** has the default quality, Wi-Fi only, captions, subtitles, file names, and **Show debug info** for
   reporting a site that doesn't work (no cookies or passwords in it).
 
+## What's in 4.2
+- **Previews on later pages, take 5**: Debug info showed the expired preview addresses on /video pages run out on
+  different days for different videos on the same page, and that a plain WebView identity got the same. That
+  points at addresses the site saved on the phone the first time you scrolled past each video. VidGrab keeps
+  sites' data so you stay logged in, so it kept those too. Now, when a fresh load still has expired addresses,
+  VidGrab clears what that one site stored (local storage, databases, offline copies; cookies stay, so you stay
+  logged in) and loads the page again. Debug info first counts how many saved entries held video addresses.
+  Menu > Clear cached pages does the same for the open site.
+- The browser-identity test from 4.0.1 is gone: it was tried and made no difference.
+- **Debug info fits in a message**: the log now comes first, and the list of files found on the page is summed up
+  ("82 more: 360p, picture only") instead of listing every hover preview. A long page no longer pushes the log out.
+- **Thumbnails aren't videos**: pictures an image server cuts from a video (Pornhub's .../original_1.mp4/plain/rs:fit:...)
+  are no longer listed as video files.
+
 ## What's in 4.1
 - **An ad blocker that blocks ads**: the old one knew about 60 ad servers. It now uses EasyList and EasyList Adult
   (the lists ad blockers like uBlock Origin use): about 50,000 ad servers, ad addresses on normal sites (such as

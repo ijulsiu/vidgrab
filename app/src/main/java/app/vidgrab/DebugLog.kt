@@ -35,14 +35,26 @@ object DebugLog {
         appendLine("Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}), ${Build.MANUFACTURER} ${Build.MODEL}")
         appendLine("WebView: ${webView ?: "unknown"}")
         appendLine("Page: ${clean(pageUrl)}")
-        appendLine("Found (${found.size}):")
-        found.forEach { appendLine("  $it") }
+        // The log comes first: a long list of found files used to push it past what a message can hold.
+        appendLine("Log:")
+        recent(120).forEach { appendLine("  $it") }
         val failed = DownloadStore.all().filter { it.status == DownloadStore.FAILED }.take(5)
         if (failed.isNotEmpty()) {
             appendLine("Recent failed downloads:")
             failed.forEach { appendLine("  ${it.spec.title.take(40)}: ${it.detail}  [${clean(it.spec.url)}]") }
         }
-        appendLine("Log:")
-        recent(80).forEach { appendLine("  $it") }
+        appendLine("Found (${found.size}):")
+        foundSummary(found).forEach { appendLine("  $it") }
+    }
+
+    /** Streams in full, then the first few files and a count of the rest by kind ("86 more: 360p, picture only"). */
+    internal fun foundSummary(found: List<String>, files: Int = 8): List<String> {
+        val streams = found.filter { it.startsWith("Stream") || it.startsWith("DASH") }
+        val rest = found - streams.toSet()
+        val more = rest.drop(files).groupingBy { d ->
+            val kind = d.substringBefore(" http")
+            if (kind.startsWith("Video file")) "Video file" else kind // sizes differ, the kind doesn't
+        }.eachCount()
+        return streams + rest.take(files) + more.map { (kind, n) -> "... $n more: $kind" }
     }
 }
