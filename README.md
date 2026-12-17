@@ -25,6 +25,16 @@ that play plain MP4 or HLS video in the browser.
 - **Settings** has the default quality, Wi-Fi only, captions, subtitles, file names, and **Show debug info** for
   reporting a site that doesn't work (no cookies or passwords in it).
 
+## What's in 3.8
+- **Subtitles in the player**: subtitles VidGrab saved with a video turn on by themselves (in your phone's language
+  when there is one). Tap **CC** to switch tracks, turn them off, **Load subtitle file** (any .srt or .vtt on your
+  phone), or **Adjust timing** in half-second steps when they run early or late. VidGrab remembers your choice per video.
+- **Convert**: saved videos' ⋮ menu and the player have **Convert**. Pick MP4 (plays everywhere), Smaller (H.265,
+  shown only when your phone can make it) or Sound only; a smaller size (1080p, 720p, 480p; never larger than the
+  original); and keep or mute the sound. The new file goes next to the original in Download/VidGrab and shows in your
+  list with its progress. It runs in the background, and the player offers **Convert to MP4** when a file won't play.
+- **App icon shortcuts**: long-press the VidGrab icon for **Paste link**, **Browse** and **Play latest**.
+
 ## What's in 3.7
 - **Copied links**: copy a post's link in any app, open VidGrab, and a card offers to save it (Settings > Offer copied links).
 - **Photo posts**: TikTok photo posts, Instagram and Threads carousels, X and Reddit picture posts offer

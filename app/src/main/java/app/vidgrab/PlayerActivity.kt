@@ -3,12 +3,18 @@ package app.vidgrab
 import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ContentUris
+import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.Environment
+import android.provider.MediaStore
+import android.text.Html
 import android.text.format.DateUtils
 import android.view.GestureDetector
 import android.view.KeyEvent
@@ -17,6 +23,7 @@ import android.view.View
 import android.widget.Button
 import android.widget.ImageView
 import android.widget.MediaController
+import android.widget.PopupMenu
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
@@ -43,12 +50,27 @@ class PlayerActivity : Activity() {
     private lateinit var copyCaption: Button
     private lateinit var stage: View
     private lateinit var controller: MediaController
+    private lateinit var cc: Button
+    private lateinit var subtitleView: TextView
+    private lateinit var timingBar: View
+    private lateinit var offsetLabel: TextView
+    private lateinit var errorBox: View
+    private lateinit var convertButton: Button
+    private lateinit var playerPrefs: SharedPreferences
 
     private val io = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     private var items: List<DownloadStore.Entry> = emptyList()
     private var index = 0
     private var resumeAt = 0
+
+    /** A subtitle file that can be shown over the current video. */
+    private class Track(val label: String, val uri: String)
+    private var tracks: List<Track> = emptyList()
+    private var cues: List<Subtitles.Cue> = emptyList()
+    private var activeTrack: String? = null
+    private var subOffset = 0L
+    private var shownCue: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -66,6 +88,13 @@ class PlayerActivity : Activity() {
         captionScroll = findViewById(R.id.caption_scroll)
         copyCaption = findViewById(R.id.copy_caption)
         stage = findViewById(R.id.stage)
+        cc = findViewById(R.id.cc)
+        subtitleView = findViewById(R.id.subtitle)
+        timingBar = findViewById(R.id.sub_timing)
+        offsetLabel = findViewById(R.id.sub_offset)
+        errorBox = findViewById(R.id.play_error_box)
+        convertButton = findViewById(R.id.convert)
+        playerPrefs = getSharedPreferences("player", Context.MODE_PRIVATE)
 
         items = playable()
         val id = intent.getLongExtra(EXTRA_ID, 0)
@@ -84,10 +113,17 @@ class PlayerActivity : Activity() {
         }
         video.setOnErrorListener { _, _, _ ->
             spinner.visibility = View.GONE
-            playError.text = "This file can't be played here. Try Open in app."
-            playError.visibility = View.VISIBLE
+            playError.text = "This file can't be played here. Converting it to MP4 usually fixes that, or try Open in app."
+            findViewById<View>(R.id.play_fix).visibility = View.VISIBLE
+            errorBox.visibility = View.VISIBLE
             true
         }
+        findViewById<Button>(R.id.play_fix).setOnClickListener { ConvertDialog.show(this, items[index]) }
+        convertButton.setOnClickListener { ConvertDialog.show(this, items[index]) }
+        cc.setOnClickListener { subtitleMenu() }
+        findViewById<Button>(R.id.sub_earlier).setOnClickListener { nudge(-500) }
+        findViewById<Button>(R.id.sub_later).setOnClickListener { nudge(500) }
+        findViewById<Button>(R.id.sub_done).setOnClickListener { timingBar.visibility = View.GONE }
 
         findViewById<Button>(R.id.back).setOnClickListener { finish() }
         findViewById<Button>(R.id.open_with).setOnClickListener { openWith() }
@@ -109,12 +145,14 @@ class PlayerActivity : Activity() {
     override fun onPause() {
         resumeAt = video.currentPosition
         video.pause()
+        main.removeCallbacks(subtitleTick)
         super.onPause()
     }
 
     override fun onResume() {
         super.onResume()
         if (::controller.isInitialized && video.isVisible() && resumeAt > 0) { video.seekTo(resumeAt); video.start(); resumeAt = 0 }
+        if (cues.isNotEmpty()) { main.removeCallbacks(subtitleTick); main.post(subtitleTick) }
     }
 
     override fun onDestroy() {
@@ -168,8 +206,12 @@ class PlayerActivity : Activity() {
         val uri = Uri.parse(e.savedUri)
         controller.hide()
         video.stopPlayback()
-        playError.visibility = View.GONE
+        errorBox.visibility = View.GONE
         still.setImageDrawable(null)
+        clearSubtitles()
+        timingBar.visibility = View.GONE
+        cc.visibility = View.GONE
+        convertButton.visibility = if (e.spec.photo) View.GONE else View.VISIBLE
 
         if (direction != 0) {
             stage.translationY = direction * stage.height * 0.15f
@@ -184,7 +226,16 @@ class PlayerActivity : Activity() {
                 val bmp = runCatching {
                     contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it) }
                 }.getOrNull()
-                main.post { if (items.getOrNull(index)?.id == e.id) { if (bmp != null) still.setImageBitmap(bmp) else { playError.text = "This photo can't be opened. It may have been deleted."; playError.visibility = View.VISIBLE } } }
+                main.post {
+                    if (items.getOrNull(index)?.id == e.id) {
+                        if (bmp != null) still.setImageBitmap(bmp)
+                        else {
+                            playError.text = "This photo can't be opened. It may have been deleted."
+                            findViewById<View>(R.id.play_fix).visibility = View.GONE
+                            errorBox.visibility = View.VISIBLE
+                        }
+                    }
+                }
             }
         } else {
             video.visibility = View.VISIBLE
@@ -196,6 +247,7 @@ class PlayerActivity : Activity() {
             }
             video.setVideoURI(uri)
             video.requestFocus()
+            if (!e.spec.audioOnly) findTracks(e)
         }
 
         val name = e.savedName ?: e.spec.title
@@ -213,6 +265,200 @@ class PlayerActivity : Activity() {
         }
         position.text = if (items.size == 1) "" else "${index + 1} of ${items.size} · swipe up for the next"
         position.contentDescription = "${index + 1} of ${items.size}"
+    }
+
+    /* ------------------------------ subtitles ------------------------------ */
+
+    /** Shows the cue for the current playback position, about ten times a second. */
+    private val subtitleTick = object : Runnable {
+        override fun run() {
+            if (cues.isEmpty()) return
+            val text = Subtitles.at(cues, video.currentPosition - subOffset)
+            if (text != shownCue) {
+                shownCue = text
+                if (text == null) subtitleView.visibility = View.GONE
+                else {
+                    subtitleView.text = Html.fromHtml(Subtitles.html(text), Html.FROM_HTML_MODE_LEGACY)
+                    subtitleView.visibility = View.VISIBLE
+                }
+            }
+            main.postDelayed(this, 100)
+        }
+    }
+
+    private fun clearSubtitles() {
+        main.removeCallbacks(subtitleTick)
+        cues = emptyList()
+        tracks = emptyList()
+        activeTrack = null
+        shownCue = null
+        subtitleView.visibility = View.GONE
+        cc.setTextColor(getColor(R.color.text_dim))
+        cc.contentDescription = "Subtitles, off"
+    }
+
+    /** Subtitles saved with the video, ones found next to it in Download/VidGrab, and a file you picked. */
+    private fun findTracks(e: DownloadStore.Entry) {
+        io.execute {
+            val found = LinkedHashMap<String, Track>()
+            e.subs.forEach { (lang, uri) -> found[uri] = Track(langName(lang), uri) }
+            if (found.isEmpty()) besideVideo(e).forEach { found.putIfAbsent(it.uri, it) }
+            playerPrefs.getString("pick_${e.id}", null)?.let { found.putIfAbsent(it, Track(pickedName(it), it)) }
+            val list = found.values.toList()
+            main.post {
+                if (items.getOrNull(index)?.id != e.id) return@post
+                tracks = list
+                cc.visibility = View.VISIBLE
+                subOffset = playerPrefs.getLong("offset_${e.id}", 0)
+                val chosen = playerPrefs.getString("sub_${e.id}", null)
+                val start = when {
+                    chosen == "off" -> null
+                    chosen != null && list.any { it.uri == chosen } -> chosen
+                    else -> preferred(list)?.uri
+                }
+                if (start != null) load(e.id, start, announce = false)
+            }
+        }
+    }
+
+    /** Older saves didn't record their subtitles: look for "<name>.<lang>.srt" beside the video. */
+    private fun besideVideo(e: DownloadStore.Entry): List<Track> = runCatching {
+        val base = (e.savedName ?: return emptyList()).substringBeforeLast('.')
+        val out = ArrayList<Track>()
+        if (Build.VERSION.SDK_INT >= 29) {
+            val coll = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            contentResolver.query(
+                coll, arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME),
+                "${MediaStore.MediaColumns.DISPLAY_NAME} LIKE ? AND ${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?",
+                arrayOf("$base.%.srt", "%VidGrab%"), null,
+            )?.use { c ->
+                while (c.moveToNext()) {
+                    val name = c.getString(1)
+                    if (!name.startsWith("$base.")) continue
+                    out += Track(langName(name.removePrefix("$base.").removeSuffix(".srt")), ContentUris.withAppendedId(coll, c.getLong(0)).toString())
+                }
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            val dir = java.io.File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "VidGrab")
+            dir.listFiles { f -> f.name.startsWith("$base.") && f.name.endsWith(".srt") }?.forEach { f ->
+                out += Track(langName(f.name.removePrefix("$base.").removeSuffix(".srt")), Uri.fromFile(f).toString())
+            }
+        }
+        out
+    }.getOrDefault(emptyList())
+
+    /** "en" -> "English"; anything else is shown as it is. */
+    private fun langName(code: String): String {
+        val c = code.trim()
+        if (c.length in 2..3 && c.all { it.isLetter() }) {
+            val name = java.util.Locale(c).getDisplayLanguage(java.util.Locale.getDefault())
+            if (name.isNotBlank() && !name.equals(c, true)) return name
+        }
+        return c.ifEmpty { "Subtitles" }
+    }
+
+    private fun pickedName(uri: String): String = runCatching {
+        contentResolver.query(Uri.parse(uri), arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+    }.getOrNull() ?: "Your subtitle file"
+
+    /** The phone's language if there's a track in it, otherwise the first track. */
+    private fun preferred(list: List<Track>): Track? {
+        val lang = java.util.Locale.getDefault()
+        return list.firstOrNull { it.label.equals(lang.getDisplayLanguage(lang), true) || it.label.equals(lang.displayLanguage, true) }
+            ?: list.firstOrNull()
+    }
+
+    private fun load(id: Long, uri: String, announce: Boolean) {
+        io.execute {
+            val parsed = runCatching {
+                val bytes = contentResolver.openInputStream(Uri.parse(uri))?.use { it.readBytes() } ?: ByteArray(0)
+                Subtitles.parse(Subtitles.decode(bytes)).sortedBy { it.start }
+            }.getOrDefault(emptyList())
+            main.post {
+                if (items.getOrNull(index)?.id != id) return@post
+                if (parsed.isEmpty()) {
+                    if (announce) Toast.makeText(this, "No subtitles found in that file. Pick an .srt or .vtt file.", Toast.LENGTH_LONG).show()
+                    return@post
+                }
+                cues = parsed
+                activeTrack = uri
+                shownCue = null
+                cc.setTextColor(getColor(R.color.line_red))
+                cc.contentDescription = "Subtitles, on"
+                main.removeCallbacks(subtitleTick)
+                main.post(subtitleTick)
+                if (announce) Toast.makeText(this, "Subtitles on", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun subtitleOff() {
+        main.removeCallbacks(subtitleTick)
+        cues = emptyList()
+        activeTrack = null
+        shownCue = null
+        subtitleView.visibility = View.GONE
+        timingBar.visibility = View.GONE
+        cc.setTextColor(getColor(R.color.text_dim))
+        cc.contentDescription = "Subtitles, off"
+    }
+
+    private fun subtitleMenu() {
+        val id = items[index].id
+        val menu = PopupMenu(this, cc)
+        menu.menu.add(1, 0, 0, "Off")
+        tracks.forEachIndexed { i, t -> menu.menu.add(1, i + 1, i + 1, t.label) }
+        menu.menu.setGroupCheckable(1, true, true)
+        menu.menu.findItem(0).isChecked = activeTrack == null
+        tracks.forEachIndexed { i, t -> if (t.uri == activeTrack) menu.menu.findItem(i + 1).isChecked = true }
+        menu.menu.add(2, 100, 100, "Load subtitle file…")
+        if (activeTrack != null) menu.menu.add(2, 101, 101, "Adjust timing")
+        menu.setOnMenuItemClickListener { item ->
+            when (item.itemId) {
+                0 -> { subtitleOff(); playerPrefs.edit().putString("sub_$id", "off").apply() }
+                100 -> pickFile()
+                101 -> { showOffset(); timingBar.visibility = View.VISIBLE }
+                else -> tracks.getOrNull(item.itemId - 1)?.let { t ->
+                    playerPrefs.edit().putString("sub_$id", t.uri).apply()
+                    load(id, t.uri, announce = true)
+                }
+            }
+            true
+        }
+        menu.show()
+    }
+
+    private fun pickFile() {
+        val i = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+            .putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/x-subrip", "text/vtt", "text/plain", "application/octet-stream", "text/*"))
+        runCatching { startActivityForResult(i, REQ_SUBTITLE) }
+            .onFailure { Toast.makeText(this, "No file picker is available on this phone", Toast.LENGTH_LONG).show() }
+    }
+
+    @Deprecated("Activity result API needs AndroidX; this app uses the framework Activity.")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQ_SUBTITLE || resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        val id = items.getOrNull(index)?.id ?: return
+        val s = uri.toString()
+        playerPrefs.edit().putString("pick_$id", s).putString("sub_$id", s).apply()
+        if (tracks.none { it.uri == s }) tracks = tracks + Track(pickedName(s), s)
+        load(id, s, announce = true)
+    }
+
+    private fun nudge(by: Long) {
+        subOffset += by
+        playerPrefs.edit().putLong("offset_${items[index].id}", subOffset).apply()
+        shownCue = null
+        showOffset()
+    }
+
+    private fun showOffset() {
+        offsetLabel.text = if (subOffset == 0L) "0 s" else String.format(java.util.Locale.US, "%+.1f s", subOffset / 1000.0)
     }
 
     /* ------------------------------ actions -------------------------------- */
@@ -235,5 +481,6 @@ class PlayerActivity : Activity() {
 
     companion object {
         const val EXTRA_ID = "app.vidgrab.PLAY_ID"
+        private const val REQ_SUBTITLE = 3
     }
 }

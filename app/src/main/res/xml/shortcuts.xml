@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Long-press the VidGrab icon. Each goes through MainActivity, which is the app's exported door. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:icon="@drawable/sc_paste"
+        android:shortcutId="paste"
+        android:shortcutLongLabel="@string/sc_paste_long"
+        android:shortcutShortLabel="@string/sc_paste">
+        <intent
+            android:action="app.vidgrab.PASTE_LINK"
+            android:targetClass="app.vidgrab.MainActivity"
+            android:targetPackage="app.vidgrab" />
+    </shortcut>
+    <shortcut
+        android:icon="@drawable/sc_browse"
+        android:shortcutId="browse"
+        android:shortcutLongLabel="@string/sc_browse_long"
+        android:shortcutShortLabel="@string/sc_browse">
+        <intent
+            android:action="app.vidgrab.BROWSE"
+            android:targetClass="app.vidgrab.MainActivity"
+            android:targetPackage="app.vidgrab" />
+    </shortcut>
+    <shortcut
+        android:icon="@drawable/sc_play"
+        android:shortcutId="play"
+        android:shortcutLongLabel="@string/sc_play_long"
+        android:shortcutShortLabel="@string/sc_play">
+        <intent
+            android:action="app.vidgrab.PLAY_LATEST"
+            android:targetClass="app.vidgrab.MainActivity"
+            android:targetPackage="app.vidgrab" />
+    </shortcut>
+</shortcuts>

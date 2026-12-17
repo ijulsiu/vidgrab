@@ -82,6 +82,7 @@ class MainActivity : Activity() {
         findViewById<Button>(R.id.clip_dismiss).setOnClickListener { hideClip() }
         findViewById<Button>(R.id.clip_save).setOnClickListener { clipLink?.let { open(it) }; hideClip() }
         askPermissions()
+        if (savedInstanceState == null) shortcut(intent)
     }
 
     /* ----------------------------- copied link ----------------------------- */
@@ -91,7 +92,31 @@ class MainActivity : Activity() {
     // Android only lets an app read the clipboard while it has focus.
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) checkClipboard()
+        if (!hasFocus) return
+        if (pasteOnFocus) { pasteOnFocus = false; hideClip(); paste() } else checkClipboard()
+    }
+
+    /* ---------------------------- icon shortcuts ---------------------------- */
+
+    private var pasteOnFocus = false
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        shortcut(intent)
+    }
+
+    /** Long-press the app icon: Paste link, Browse, Play latest (res/xml/shortcuts.xml). */
+    private fun shortcut(intent: Intent?) {
+        when (intent?.action) {
+            ACTION_PASTE -> pasteOnFocus = true // the clipboard can be read once the window has focus
+            ACTION_BROWSE -> startActivity(Intent(this, BrowserActivity::class.java))
+            ACTION_PLAY -> {
+                val latest = DownloadStore.all().firstOrNull { it.status == DownloadStore.DONE && !it.savedUri.isNullOrEmpty() }
+                if (latest != null) play(latest) else toast("Nothing saved yet. Paste a link to save your first video.")
+            }
+            else -> return
+        }
+        intent.action = Intent.ACTION_MAIN
     }
 
     /**
@@ -195,11 +220,12 @@ class MainActivity : Activity() {
         val uri = savedUri(e)
         val items = ArrayList<Pair<String, () -> Unit>>()
         when {
-            e.active -> items += "Cancel download" to { DownloadService.cancel(this, e.id) }
+            e.active -> items += (if (e.spec.convert != null) "Cancel conversion" else "Cancel download") to { DownloadService.cancel(this, e.id) }
             e.status == DownloadStore.DONE && uri != null -> {
                 items += (if (e.spec.photo) "View" else "Play") to { play(e) }
                 items += "Open in another app" to { openFile(uri) }
                 items += "Share" to { share(uri, e.spec.caption) }
+                if (!e.spec.photo) items += "Convert" to { ConvertDialog.show(this, e) }
                 if (!e.spec.caption.isNullOrBlank()) {
                     items += "Copy caption" to { copyCaption(e.spec.caption) }
                     items += "Show caption" to { showCaption(e.spec.caption) }
@@ -434,6 +460,10 @@ class MainActivity : Activity() {
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
     companion object {
+        const val ACTION_PASTE = "app.vidgrab.PASTE_LINK"
+        const val ACTION_BROWSE = "app.vidgrab.BROWSE"
+        const val ACTION_PLAY = "app.vidgrab.PLAY_LATEST"
+
         fun extractUrl(text: String): String? {
             Regex("""https?://\S+""").find(text)?.let { return it.value.trimEnd('.', ',', ')', '"', '\'') }
             // Accept "vidara.so/v/abc" typed without the scheme.

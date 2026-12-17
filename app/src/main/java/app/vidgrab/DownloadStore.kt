@@ -25,6 +25,10 @@ data class JobSpec(
     val thumb: String? = null,
     /** A photo from a picture post: saved as is, shown as a still. */
     val photo: Boolean = false,
+    /** Set for a conversion of an already saved file ([url] is then that file): see [ConvertOptions]. */
+    val convert: String? = null,
+    /** The saved item a conversion was made from. */
+    val sourceId: Long = 0,
 ) {
     val isDash get() = dashVideo != null || dashAudio != null
 
@@ -32,6 +36,7 @@ data class JobSpec(
         put("url", url); put("audioUrl", audioUrl); put("title", title); put("pageUrl", pageUrl)
         put("headers", JSONObject(headers as Map<*, *>))
         put("audioOnly", audioOnly); put("dashVideo", dashVideo); put("dashAudio", dashAudio); put("caption", caption); put("thumb", thumb); put("photo", photo)
+        put("convert", convert); put("sourceId", sourceId)
         put("subs", JSONArray().apply { subs.forEach { put(JSONObject().put("url", it.url).put("lang", it.lang).put("hls", it.hls)) } })
     }
 
@@ -50,6 +55,7 @@ data class JobSpec(
                 pageUrl = o.optString("pageUrl"), headers = headers, audioOnly = o.optBoolean("audioOnly"),
                 dashVideo = o.optStringOrNull("dashVideo"), dashAudio = o.optStringOrNull("dashAudio"), subs = subs,
                 caption = o.optStringOrNull("caption"), thumb = o.optStringOrNull("thumb"), photo = o.optBoolean("photo"),
+                convert = o.optStringOrNull("convert"), sourceId = o.optLong("sourceId"),
             )
         }
     }
@@ -75,6 +81,8 @@ object DownloadStore {
         @Volatile var percent: Int = -1,
         @Volatile var savedUri: String? = null,
         @Volatile var savedName: String? = null,
+        /** Subtitle files saved with the video: (language, content address). */
+        @Volatile var subs: List<Pair<String, String>> = emptyList(),
     ) {
         val active get() = status == QUEUED || status == WAITING || status == RUNNING
 
@@ -82,6 +90,7 @@ object DownloadStore {
             put("id", id); put("spec", spec.toJson()); put("created", created)
             put("status", status); put("detail", detail); put("percent", percent)
             put("savedUri", savedUri); put("savedName", savedName)
+            put("subs", JSONArray().apply { subs.forEach { put(JSONObject().put("lang", it.first).put("uri", it.second)) } })
         }
     }
 
@@ -105,6 +114,9 @@ object DownloadStore {
                     o.getString("status"), o.optString("detail"), o.optInt("percent", -1),
                     o.optStringOrNull("savedUri"), o.optStringOrNull("savedName"),
                 )
+                o.optJSONArray("subs")?.let { a ->
+                    e.subs = (0 until a.length()).map { a.getJSONObject(it).let { s -> s.optString("lang") to s.getString("uri") } }
+                }
                 // The app was closed mid-download: those can be retried.
                 if (e.active) { e.status = FAILED; e.detail = "Interrupted. Tap Retry." }
                 entries += e
@@ -126,21 +138,22 @@ object DownloadStore {
     }
 
     /** Progress-only changes are not written to disk; status changes are. */
-    fun update(id: Long, status: String? = null, detail: String? = null, percent: Int? = null, savedUri: String? = null, savedName: String? = null) {
+    fun update(id: Long, status: String? = null, detail: String? = null, percent: Int? = null, savedUri: String? = null, savedName: String? = null, subs: List<Pair<String, String>>? = null) {
         val e = get(id) ?: return
         status?.let { e.status = it }
         detail?.let { e.detail = it }
         percent?.let { e.percent = it }
         savedUri?.let { e.savedUri = it }
         savedName?.let { e.savedName = it }
+        subs?.let { e.subs = it }
         latestStatus = when (e.status) {
-            RUNNING, WAITING -> "Downloading “${e.spec.title}”: ${e.detail}"
+            RUNNING, WAITING -> "${if (e.spec.convert != null) "Converting" else "Downloading"} “${e.spec.title}”: ${e.detail}"
             DONE -> "✅ Saved “${e.savedName}”"
             FAILED -> "❌ “${e.spec.title}” failed: ${e.detail}"
             CANCELLED -> "Download cancelled."
             else -> latestStatus
         }
-        if (status != null || savedUri != null) persist()
+        if (status != null || savedUri != null || subs != null) persist()
         notifyChanged()
     }
 

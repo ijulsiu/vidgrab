@@ -1,3 +1,10 @@
 <resources>
     <string name="app_name">VidGrab</string>
+    <!-- App icon shortcuts (long-press the icon) -->
+    <string name="sc_paste">Paste link</string>
+    <string name="sc_paste_long">Save the copied link</string>
+    <string name="sc_browse">Browse</string>
+    <string name="sc_browse_long">Open the browser</string>
+    <string name="sc_play">Play latest</string>
+    <string name="sc_play_long">Play the newest saved video</string>
 </resources>

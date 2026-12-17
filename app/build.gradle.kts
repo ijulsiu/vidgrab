@@ -22,8 +22,8 @@ android {
         applicationId = "app.vidgrab"
         minSdk = 24
         targetSdk = 35
-        versionCode = 17
-        versionName = "3.7"
+        versionCode = 18
+        versionName = "3.8"
     }
 
     signingConfigs {
@@ -65,6 +65,10 @@ android.applicationVariants.all {
 
 dependencies {
     implementation("androidx.webkit:webkit:1.12.1")
+    // Video converter (re-encodes saved videos). 1.9.x is the newest line that builds against SDK 35.
+    implementation("androidx.media3:media3-transformer:1.9.4")
+    implementation("androidx.media3:media3-effect:1.9.4")
+    implementation("androidx.media3:media3-common:1.9.4")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303") // real JSON in local tests (Android's is a stub there)
 }

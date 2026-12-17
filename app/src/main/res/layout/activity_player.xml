@@ -39,12 +39,88 @@
             android:textSize="13sp"
             tools:text="2 of 14 · swipe up for the next" />
 
+        <!-- Subtitles: red when on. Opens a menu of tracks, "Load subtitle file" and timing. -->
+        <Button
+            android:id="@+id/cc"
+            style="@style/Btn.Text"
+            android:layout_width="wrap_content"
+            android:layout_height="48dp"
+            android:contentDescription="Subtitles"
+            android:minWidth="48dp"
+            android:text="CC"
+            android:textColor="@color/text_dim"
+            android:textStyle="bold"
+            android:visibility="gone" />
+
         <Button
             android:id="@+id/open_with"
             style="@style/Btn.Text"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="Open in app" />
+    </LinearLayout>
+
+    <!-- Nudge subtitles that run early or late. -->
+    <LinearLayout
+        android:id="@+id/sub_timing"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/surface"
+        android:gravity="center_vertical"
+        android:paddingStart="20dp"
+        android:paddingEnd="8dp"
+        android:visibility="gone">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Subtitle timing"
+            android:textColor="@color/text_dim"
+            android:textSize="13sp" />
+
+        <Button
+            android:id="@+id/sub_earlier"
+            style="@style/Btn.Text"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_marginStart="8dp"
+            android:contentDescription="Show subtitles half a second earlier"
+            android:text="−"
+            android:textColor="@color/text"
+            android:textSize="20sp" />
+
+        <TextView
+            android:id="@+id/sub_offset"
+            android:layout_width="64dp"
+            android:layout_height="wrap_content"
+            android:accessibilityLiveRegion="polite"
+            android:fontFeatureSettings="tnum"
+            android:gravity="center"
+            android:textColor="@color/text"
+            android:textSize="15sp"
+            tools:text="+0.5 s" />
+
+        <Button
+            android:id="@+id/sub_later"
+            style="@style/Btn.Text"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:contentDescription="Show subtitles half a second later"
+            android:text="+"
+            android:textColor="@color/text"
+            android:textSize="20sp" />
+
+        <View
+            android:layout_width="0dp"
+            android:layout_height="1dp"
+            android:layout_weight="1" />
+
+        <Button
+            android:id="@+id/sub_done"
+            style="@style/Btn.Text"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Done" />
     </LinearLayout>
 
     <FrameLayout
@@ -75,16 +151,56 @@
             android:indeterminateTint="@color/text_dim"
             android:visibility="gone" />
 
+        <!-- Subtitles sit low on the picture, on a dark band so they read over bright video. -->
         <TextView
-            android:id="@+id/play_error"
+            android:id="@+id/subtitle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom|center_horizontal"
+            android:layout_marginStart="16dp"
+            android:layout_marginEnd="16dp"
+            android:layout_marginBottom="20dp"
+            android:background="#A6000000"
+            android:gravity="center"
+            android:importantForAccessibility="no"
+            android:paddingStart="8dp"
+            android:paddingTop="2dp"
+            android:paddingEnd="8dp"
+            android:paddingBottom="3dp"
+            android:shadowColor="#000000"
+            android:shadowRadius="3"
+            android:textColor="#FFFFFF"
+            android:textSize="17sp"
+            android:visibility="gone"
+            tools:text="Add the chickpeas and blend"
+            tools:visibility="visible" />
+
+        <LinearLayout
+            android:id="@+id/play_error_box"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="center"
             android:layout_margin="24dp"
-            android:gravity="center"
-            android:textColor="@color/text"
-            android:textSize="15sp"
-            android:visibility="gone" />
+            android:gravity="center_horizontal"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/play_error"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:gravity="center"
+                android:textColor="@color/text"
+                android:textSize="15sp" />
+
+            <Button
+                android:id="@+id/play_fix"
+                style="@style/Btn.Plain"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:text="Convert to MP4" />
+        </LinearLayout>
     </FrameLayout>
 
     <LinearLayout
@@ -152,7 +268,15 @@
                 style="@style/Btn.Plain"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:layout_marginEnd="8dp"
                 android:text="Copy caption" />
+
+            <Button
+                android:id="@+id/convert"
+                style="@style/Btn.Plain"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Convert" />
         </LinearLayout>
     </LinearLayout>
 </LinearLayout>

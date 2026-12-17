@@ -56,4 +56,37 @@ object Subtitles {
             append(c.text).append("\n\n")
         }
     }
+
+    /** The text showing at [ms] (cues sorted by start); overlapping cues are stacked. Null when nothing shows. */
+    fun at(cues: List<Cue>, ms: Long): String? {
+        var lo = 0
+        var hi = cues.size
+        while (lo < hi) { val mid = (lo + hi) ushr 1; if (cues[mid].start <= ms) lo = mid + 1 else hi = mid }
+        // Cues starting at or before ms are [0, lo). Look back a little for long ones still on screen.
+        val on = ArrayList<String>(2)
+        var i = lo - 1
+        while (i >= 0 && i >= lo - 20) { if (ms < cues[i].end) on.add(0, cues[i].text); i-- }
+        return if (on.isEmpty()) null else on.joinToString("\n")
+    }
+
+    /** Subtitle file bytes as text: UTF-8 (with or without BOM, or UTF-16 with BOM), else Windows-1252, common for old .srt files. */
+    fun decode(bytes: ByteArray): String {
+        if (bytes.size >= 2 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xFE.toByte()) return String(bytes, 2, bytes.size - 2, Charsets.UTF_16LE)
+        if (bytes.size >= 2 && bytes[0] == 0xFE.toByte() && bytes[1] == 0xFF.toByte()) return String(bytes, 2, bytes.size - 2, Charsets.UTF_16BE)
+        val start = if (bytes.size >= 3 && bytes[0] == 0xEF.toByte() && bytes[1] == 0xBB.toByte() && bytes[2] == 0xBF.toByte()) 3 else 0
+        return try {
+            Charsets.UTF_8.newDecoder()
+                .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+                .decode(java.nio.ByteBuffer.wrap(bytes, start, bytes.size - start)).toString()
+        } catch (e: java.nio.charset.CharacterCodingException) {
+            String(bytes, start, bytes.size - start, charset("windows-1252"))
+        }
+    }
+
+    /** Cue text as safe HTML, keeping only the <i>, <b> and <u> styling subtitles use. */
+    fun html(text: String): String =
+        text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+            .replace(Regex("&lt;(/?)([ibu])&gt;", RegexOption.IGNORE_CASE)) { "<${it.groupValues[1]}${it.groupValues[2].lowercase()}>" }
+            .replace("\n", "<br>")
 }

@@ -76,6 +76,10 @@ class DownloadService : Service() {
         }
         currentId = id
         val spec = entry.spec
+        if (spec.convert != null) {
+            try { convert(id, spec) } finally { finishOne() }
+            return
+        }
         val isCancelled = { id in cancelled }
         val name = sanitize(spec.title)
         val tmpDir = File(getExternalFilesDir(null) ?: filesDir, "tmp").apply { mkdirs() }
@@ -192,7 +196,7 @@ class DownloadService : Service() {
             DebugLog.log("Saved ${saved.displayName}")
             if (Prefs.saveCaption && !spec.caption.isNullOrBlank()) saveCaption(saved.displayName.substringBeforeLast('.'), spec)
             DownloadStore.update(id, DownloadStore.DONE, "Saved" + if (subtitleFiles.isNotEmpty()) " with ${subtitleFiles.size} subtitle file(s)" else "",
-                100, savedUri = uri?.toString() ?: "", savedName = saved.displayName)
+                100, savedUri = uri?.toString() ?: "", savedName = saved.displayName, subs = subtitleFiles)
             notifyDone("Saved ${saved.displayName}", "Download/VidGrab", uri, id)
         } catch (e: CancelledException) {
             DownloadStore.update(id, DownloadStore.CANCELLED, "Cancelled", -1)
@@ -205,6 +209,85 @@ class DownloadService : Service() {
         } finally {
             temps.forEach { it.delete() }
             finishOne()
+        }
+    }
+
+    /** Re-encodes a saved file (see [ConvertOptions]) into a new file beside it. */
+    @androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
+    private fun convert(id: Long, spec: JobSpec) {
+        val opt = ConvertOptions.decode(spec.convert)
+        val name = sanitize(spec.title)
+        val tmpDir = File(getExternalFilesDir(null) ?: filesDir, "tmp").apply { mkdirs() }
+        val out = File(tmpDir, "convert_${System.nanoTime()}.${opt?.ext ?: "mp4"}")
+        val thread = android.os.HandlerThread("convert").apply { start() }
+        val handler = android.os.Handler(thread.looper)
+        DebugLog.log("Convert start: ${spec.convert}")
+        try {
+            if (opt == null) throw IOException("Unknown conversion")
+            DownloadStore.update(id, DownloadStore.RUNNING, "Preparing…", -1)
+            nm.notify(FG_ID, progressNotification("$name\nPreparing…", 0, 0, true, "Converting video"))
+            val src = Uri.parse(spec.url)
+            val size = Converter.videoSize(this, src)
+            if (size == null && opt.format != ConvertOptions.Format.SOUND) {
+                runCatching { contentResolver.openInputStream(src)?.close() ?: throw IOException() }
+                    .onFailure { throw IOException("The original file is gone. It may have been deleted.") }
+            }
+            val outHeight = size?.let { ConvertOptions.outputHeight(it.first, it.second, opt.shortSide) }
+            val latch = java.util.concurrent.CountDownLatch(1)
+            val failure = java.util.concurrent.atomic.AtomicReference<String?>(null)
+            var transformer: androidx.media3.transformer.Transformer? = null
+            val holder = androidx.media3.transformer.ProgressHolder()
+            val tick = object : Runnable {
+                override fun run() {
+                    val t = transformer ?: return
+                    if (t.getProgress(holder) == androidx.media3.transformer.Transformer.PROGRESS_STATE_AVAILABLE) {
+                        val pct = holder.progress.coerceIn(0, 100)
+                        DownloadStore.update(id, detail = "Converting · $pct%", percent = pct)
+                        nm.notify(FG_ID, progressNotification("$name\nConverting · $pct%", pct, 100, false, "Converting video"))
+                    }
+                    handler.postDelayed(this, 700)
+                }
+            }
+            handler.post {
+                try {
+                    transformer = Converter.start(this, thread.looper, src, opt, outHeight, out.absolutePath, object : Converter.Done {
+                        override fun ok() = latch.countDown()
+                        override fun failed(message: String) { failure.set(message); latch.countDown() }
+                    })
+                    handler.postDelayed(tick, 700)
+                } catch (e: Exception) {
+                    failure.set(e.message ?: "Couldn't start the conversion")
+                    latch.countDown()
+                }
+            }
+            while (!latch.await(300, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                if (id in cancelled) {
+                    handler.post { runCatching { transformer?.cancel() } }
+                    throw CancelledException()
+                }
+            }
+            handler.removeCallbacks(tick)
+            failure.get()?.let { throw IOException(it) }
+            DownloadStore.update(id, detail = "Saving…", percent = 100)
+            val saved = copyToShared(name, out, opt.ext, opt.mime)
+            val uri = saved.commit()
+            DebugLog.log("Converted: ${saved.displayName} (${out.length()} bytes)")
+            // The original's subtitles still fit the new file (same timing).
+            val subs = if (opt.format == ConvertOptions.Format.SOUND) null else DownloadStore.get(spec.sourceId)?.subs
+            DownloadStore.update(id, DownloadStore.DONE, "Converted", 100, savedUri = uri?.toString() ?: "", savedName = saved.displayName, subs = subs)
+            notifyDone("Converted ${saved.displayName}", "Download/VidGrab", uri, id)
+        } catch (e: CancelledException) {
+            DownloadStore.update(id, DownloadStore.CANCELLED, "Cancelled", -1)
+            notifyDone("Conversion cancelled", name, null, id)
+        } catch (e: Exception) {
+            val msg = e.message ?: e.javaClass.simpleName
+            DebugLog.log("Convert failed: $msg")
+            DownloadStore.update(id, DownloadStore.FAILED, msg, -1)
+            notifyDone("Conversion failed", "$name: $msg", null, id)
+        } finally {
+            handler.removeCallbacksAndMessages(null)
+            thread.quitSafely()
+            out.delete()
         }
     }
 
@@ -245,8 +328,8 @@ class DownloadService : Service() {
     }
 
     /** Fetches each subtitle track, converts it to .srt and saves it beside the video. */
-    private fun downloadSubtitles(http: Http, spec: JobSpec, name: String): List<String> {
-        val saved = ArrayList<String>()
+    private fun downloadSubtitles(http: Http, spec: JobSpec, name: String): List<Pair<String, String>> {
+        val saved = ArrayList<Pair<String, String>>()
         val usedLangs = HashSet<String>()
         for (sub in spec.subs.take(6)) {
             runCatching {
@@ -263,8 +346,8 @@ class DownloadService : Service() {
                 if (!usedLangs.add(lang)) lang += usedLangs.size
                 val f = PendingFile.create(this, "$name.$lang", "srt", "application/x-subrip")
                 f.openStream().use { it.write(Subtitles.toSrt(cues).toByteArray()) }
-                f.commit()
-                saved += f.displayName
+                val u = f.commit() ?: f.file?.let { Uri.fromFile(it) }
+                if (u != null) saved += (sub.lang ?: lang) to u.toString()
                 DebugLog.log("Subtitles saved: ${f.displayName} (${cues.size} lines)")
             }.onFailure { DebugLog.log("Subtitles failed (${sub.lang}): ${it.message}") }
         }
@@ -329,7 +412,7 @@ class DownloadService : Service() {
     private fun builder(): Notification.Builder =
         if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CHANNEL) else @Suppress("DEPRECATION") Notification.Builder(this)
 
-    private fun progressNotification(text: String, progress: Int, max: Int, indeterminate: Boolean): Notification {
+    private fun progressNotification(text: String, progress: Int, max: Int, indeterminate: Boolean, title: String = "Downloading video"): Notification {
         val cancel = PendingIntent.getService(
             this, 1, Intent(this, DownloadService::class.java).setAction(ACTION_CANCEL),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
@@ -337,7 +420,7 @@ class DownloadService : Service() {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val more = if (queued.get() > 1) " (+${queued.get() - 1} waiting)" else ""
         return builder()
-            .setContentTitle("Downloading video$more")
+            .setContentTitle("$title$more")
             .setContentText(text.substringAfter('\n'))
             .setStyle(Notification.BigTextStyle().bigText(text))
             .setSmallIcon(android.R.drawable.stat_sys_download)
