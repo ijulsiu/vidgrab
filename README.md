@@ -25,6 +25,11 @@ that play plain MP4 or HLS video in the browser.
 - **Settings** has the default quality, Wi-Fi only, captions, subtitles, file names, and **Show debug info** for
   reporting a site that doesn't work (no cookies or passwords in it).
 
+## What's in 4.2.2
+- **Check file reads the video's index**: for videos other players open (they show the length) but won't start,
+  Check file now lists per track the keyframes, the picture reordering table, edit lists, where each track's data
+  sits in the file, and the first picture frames with their times. That's enough to tell why a player is stuck.
+
 ## What's in 4.2.1
 - **Check file**: hold a saved video in the library > Check file. It shows what the phone's media library lists for
   the file (type, size, whether it's still marked as being written, whether it's in the video library that

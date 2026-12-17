@@ -22,6 +22,8 @@ class FileCheckTest {
         assertTrue(r, r.contains("boxes: ftyp") && r.contains("moov") && r.contains("mdat"))
         assertTrue(r, !r.contains("cut off"))
         assertTrue(r, r.contains("bytes: ${tiny.size}"))
+        assertTrue(r, r.contains("track 0 (vide), avc1") && r.contains("keyframes") && r.contains("(soun), mp4a"))
+        println(r)
     }
 
     @Test
