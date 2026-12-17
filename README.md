@@ -25,6 +25,11 @@ that play plain MP4 or HLS video in the browser.
 - **Settings** has the default quality, Wi-Fi only, captions, subtitles, file names, and **Show debug info** for
   reporting a site that doesn't work (no cookies or passwords in it).
 
+## What's in 3.10.3
+- **No pointless reloads**: once a site is seen sending expired video addresses even on a fresh load (Pornhub's
+  page 2 onward does this: its own servers hand out an old copy), VidGrab stops reloading that site's pages
+  for it until the app is closed or you use Clear cached pages.
+
 ## What's in 3.10.2
 - **Previews on later pages, take 3**: Debug info showed that page 2 and later handed out preview addresses that
   had expired hours or days earlier, so the video server refused them (HTTP 472), while the home page's were

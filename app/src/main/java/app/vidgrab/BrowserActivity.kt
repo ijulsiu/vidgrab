@@ -412,6 +412,8 @@ class BrowserActivity : Activity() {
 
     /** Pages refreshed for handing out expired video addresses, with the load that was refreshed: each page is reloaded once. */
     private val staleRefreshed = HashMap<String, Int>()
+    /** Sites seen sending expired addresses even on a fresh load: reloading them can't help, so it isn't tried again. */
+    private val sitesSendStale = HashSet<String>()
 
     /**
      * The page's videos are refused because their addresses expired before the page was shown, which means WebView
@@ -421,13 +423,16 @@ class BrowserActivity : Activity() {
         val web = t.web ?: return
         if (load != t.loadId) return // from a page that's already gone
         val page = DebugLog.clean(t.url)
+        val site = Uri.parse(t.url).host.orEmpty()
+        if (site in sitesSendStale) return
         val key = "${System.identityHashCode(t)} $page"
         val refreshedAt = staleRefreshed[key]
         if (refreshedAt != null) {
             // A later load of the same page still has them: they aren't from WebView's cache.
             if (load > refreshedAt && refreshedAt >= 0) {
                 staleRefreshed[key] = -1
-                DebugLog.log("Still expired video addresses after a fresh load of $page: the site itself sent them")
+                sitesSendStale += site
+                DebugLog.log("Still expired video addresses after a fresh load of $page: the site itself sent them, so $site isn't reloaded for this again")
             }
             return
         }
@@ -442,6 +447,7 @@ class BrowserActivity : Activity() {
     private fun clearCachedPages() {
         tab.web?.clearCache(true)
         staleRefreshed.clear()
+        sitesSendStale.clear()
         DebugLog.log("Cached pages cleared from the menu")
         toast("Cached pages cleared")
         tab.web?.reload()
