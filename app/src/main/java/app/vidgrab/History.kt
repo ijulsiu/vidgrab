@@ -23,6 +23,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.TextView
+import android.widget.Toast
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Calendar
@@ -122,6 +123,22 @@ object Bookmarks {
 
     @Synchronized fun remove(url: String) { list.removeAll { it.url == url }; save() }
 
+    @Synchronized
+    fun rename(url: String, title: String) {
+        val i = list.indexOfFirst { it.url == url }
+        if (i < 0) return
+        list[i].title = title.trim()
+        save()
+    }
+
+    @Synchronized
+    fun search(q: String): List<Visit> {
+        val t = q.trim()
+        return if (t.isEmpty()) list.toList() else list.filter { it.title.contains(t, true) || it.url.contains(t, true) }
+    }
+
+    @Synchronized fun get(url: String): Visit? = list.firstOrNull { it.url == url }
+
     private fun save() {
         val arr = JSONArray()
         list.forEach { arr.put(JSONObject().put("u", it.url).put("t", it.title).put("d", it.time)) }
@@ -129,8 +146,13 @@ object Bookmarks {
     }
 }
 
-/** Pages opened in Browse, newest first, grouped by day. Tapping one opens it in the current tab. */
+/**
+ * Pages opened in Browse, newest first, grouped by day. Tapping one opens it in the current tab.
+ * With [EXTRA_MODE] = [MODE_BOOKMARKS] it lists bookmarks instead, where a long press renames one.
+ */
 class HistoryActivity : Activity() {
+
+    private val bookmarks by lazy { intent.getStringExtra(EXTRA_MODE) == MODE_BOOKMARKS }
 
     private lateinit var listView: ListView
     private lateinit var empty: TextView
@@ -140,6 +162,7 @@ class HistoryActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         HistoryStore.init(this)
+        Bookmarks.init(this)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             fitsSystemWindows = true
@@ -149,11 +172,11 @@ class HistoryActivity : Activity() {
             setPadding(dp(20), dp(12), dp(8), 0)
         }
         header.addView(TextView(this, null, 0, R.style.Title_Big).apply {
-            text = "History"
+            text = if (bookmarks) "Bookmarks" else "History"
             if (android.os.Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
-        header.addView(Button(this, null, 0, R.style.Btn_Text).apply {
+        if (!bookmarks) header.addView(Button(this, null, 0, R.style.Btn_Text).apply {
             text = "Clear history"
             setOnClickListener {
                 AlertDialog.Builder(this@HistoryActivity)
@@ -164,7 +187,7 @@ class HistoryActivity : Activity() {
         })
         root.addView(header)
         search = EditText(this).apply {
-            hint = "Search history"
+            hint = if (bookmarks) "Search bookmarks" else "Search history"
             setSingleLine()
             textSize = 15f
             setTextColor(getColor(R.color.text))
@@ -197,11 +220,16 @@ class HistoryActivity : Activity() {
 
     private fun refresh() {
         val q = search.text.toString()
-        adapter.rows = rowsFor(HistoryStore.search(q))
+        adapter.rows = if (bookmarks) Bookmarks.search(q) else rowsFor(HistoryStore.search(q))
         adapter.notifyDataSetChanged()
         val none = adapter.rows.isEmpty()
         empty.visibility = if (none) View.VISIBLE else View.GONE
-        empty.text = if (q.isBlank()) "No history yet. Pages you open in Browse appear here." else "Nothing in your history matches \"$q\"."
+        empty.text = when {
+            bookmarks && q.isBlank() -> "No bookmarks yet. Tap ☆ in the address bar to bookmark the page you're on."
+            bookmarks -> "No bookmark matches \"$q\"."
+            q.isBlank() -> "No history yet. Pages you open in Browse appear here."
+            else -> "Nothing in your history matches \"$q\"."
+        }
     }
 
     /** Day headings ("Today", "Yesterday", a date) between the visits. */
@@ -262,11 +290,21 @@ class HistoryActivity : Activity() {
             val remove = holder.getChildAt(1) as Button
             val host = Uri.parse(v.url).host?.removePrefix("www.") ?: v.url
             title.text = v.title.ifBlank { host }
-            meta.text = "$host · ${DateFormat.getTimeFormat(this@HistoryActivity).format(Date(v.time))}"
+            meta.text = if (bookmarks) host else "$host · ${DateFormat.getTimeFormat(this@HistoryActivity).format(Date(v.time))}"
             holder.contentDescription = "${title.text}, $host"
             holder.setOnClickListener { open(v) }
-            remove.contentDescription = "Remove ${title.text} from history"
-            remove.setOnClickListener { HistoryStore.remove(v); refresh() }
+            if (bookmarks) {
+                holder.setOnLongClickListener { rename(v); true }
+                remove.contentDescription = "Remove bookmark ${title.text}"
+                remove.setOnClickListener {
+                    Bookmarks.remove(v.url); refresh()
+                    Toast.makeText(this@HistoryActivity, "Bookmark removed", Toast.LENGTH_SHORT).show()
+                }
+            } else {
+                holder.setOnLongClickListener(null)
+                remove.contentDescription = "Remove ${title.text} from history"
+                remove.setOnClickListener { HistoryStore.remove(v); refresh() }
+            }
             return holder
         }
     }
@@ -298,9 +336,34 @@ class HistoryActivity : Activity() {
         return row
     }
 
+    private fun rename(v: Visit) = renameBookmark(this, v.url) { refresh() }
+
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
     companion object {
         const val EXTRA_URL = "app.vidgrab.HISTORY_URL"
+        const val EXTRA_MODE = "app.vidgrab.HISTORY_MODE"
+        const val MODE_BOOKMARKS = "bookmarks"
+
+        /** Asks for a new name for a bookmark. */
+        fun renameBookmark(a: Activity, url: String, done: () -> Unit) {
+            val v = Bookmarks.get(url) ?: return
+            val d = a.resources.displayMetrics.density
+            val field = EditText(a).apply {
+                setText(v.title)
+                setSelection(text.length)
+                setSingleLine()
+                hint = "Name"
+                setTextColor(a.getColor(R.color.text))
+                setHintTextColor(a.getColor(R.color.text_dim))
+            }
+            val box = android.widget.FrameLayout(a).apply { setPadding((20 * d).toInt(), (8 * d).toInt(), (20 * d).toInt(), 0); addView(field) }
+            AlertDialog.Builder(a)
+                .setTitle("Rename bookmark")
+                .setView(box)
+                .setPositiveButton("Save") { _, _ -> Bookmarks.rename(url, field.text.toString()); done() }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }
     }
 }

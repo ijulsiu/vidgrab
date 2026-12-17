@@ -55,6 +55,7 @@ class BrowserActivity : Activity() {
     private lateinit var tabCount: TextView
     private lateinit var more: Button
     private lateinit var reload: Button
+    private lateinit var star: Button
     private lateinit var percent: TextView
     private lateinit var pageError: View
     private lateinit var line: ProgressBar
@@ -105,6 +106,7 @@ class BrowserActivity : Activity() {
         tabCount = findViewById(R.id.tab_count)
         more = findViewById(R.id.more)
         reload = findViewById(R.id.reload)
+        star = findViewById(R.id.star)
         percent = findViewById(R.id.percent)
         pageError = findViewById(R.id.page_error)
         line = findViewById(R.id.line)
@@ -122,11 +124,17 @@ class BrowserActivity : Activity() {
         tabsButton.setOnClickListener { showTabs(true) }
         more.setOnClickListener { showMenu() }
         reload.setOnClickListener { reloadOrStop() }
+        star.setOnClickListener { toggleBookmark() }
+        star.setOnLongClickListener {
+            if (Bookmarks.has(tab.url)) HistoryActivity.renameBookmark(this, tab.url) { fillBookmarks() } else toggleBookmark()
+            true
+        }
         findViewById<Button>(R.id.page_error_retry).setOnClickListener { reloadOrStop() }
         save.setOnClickListener { handOff() }
         findViewById<Button>(R.id.new_tab).setOnClickListener { showTabs(false); newTab(null) }
         findViewById<Button>(R.id.tabs_done).setOnClickListener { showTabs(false) }
         findViewById<View>(R.id.recent_all).setOnClickListener { openHistory() }
+        findViewById<View>(R.id.bookmarks_all).setOnClickListener { openBookmarks() }
         addShortcuts()
         CookieManager.getInstance().setAcceptCookie(true)
 
@@ -154,6 +162,7 @@ class BrowserActivity : Activity() {
         super.onResume()
         tab.web?.onResume()
         if (start.visibility == View.VISIBLE) fillRecent()
+        updateStar()
     }
 
     override fun onDestroy() {
@@ -185,6 +194,28 @@ class BrowserActivity : Activity() {
 
     private fun openHistory() {
         @Suppress("DEPRECATION") startActivityForResult(Intent(this, HistoryActivity::class.java), REQ_HISTORY)
+    }
+
+    private fun openBookmarks() {
+        @Suppress("DEPRECATION") startActivityForResult(
+            Intent(this, HistoryActivity::class.java).putExtra(HistoryActivity.EXTRA_MODE, HistoryActivity.MODE_BOOKMARKS), REQ_HISTORY)
+    }
+
+    private fun toggleBookmark() {
+        val t = tab
+        if (t.url.isEmpty()) return
+        if (Bookmarks.has(t.url)) { Bookmarks.remove(t.url); toast("Bookmark removed") }
+        else { Bookmarks.add(t.url, t.web?.title?.takeIf { !it.startsWith("http") } ?: t.title); toast("Bookmarked. Hold ★ to rename it.") }
+        updateStar()
+    }
+
+    private fun updateStar() {
+        val page = tab.url.startsWith("http")
+        star.visibility = if (page) View.VISIBLE else View.GONE
+        val on = page && Bookmarks.has(tab.url)
+        star.text = if (on) "★" else "☆"
+        star.setTextColor(getColor(if (on) R.color.line_red else R.color.text))
+        star.contentDescription = if (on) "Bookmarked. Tap to remove, hold to rename" else "Bookmark this page"
     }
 
     /* ------------------------------- tabs ---------------------------------- */
@@ -256,6 +287,7 @@ class BrowserActivity : Activity() {
         if (blank) fillRecent()
         if (!address.hasFocus()) showAddress()
         reload.visibility = if (blank) View.GONE else View.VISIBLE
+        updateStar()
         showError(t)
         setLoading(t.loading)
         showProgress(t.progress)
@@ -338,6 +370,7 @@ class BrowserActivity : Activity() {
             m.menu.add(Menu.NONE, 7, 5, if (Bookmarks.has(tab.url)) "Remove bookmark" else "Add bookmark")
             m.menu.add(Menu.NONE, 8, 6, "Desktop site").apply { isCheckable = true; isChecked = tab.desktop }
         }
+        m.menu.add(Menu.NONE, 9, 7, "Bookmarks")
         m.menu.add(Menu.NONE, 5, 7, "History")
         m.menu.add(Menu.NONE, 6, 8, "Private DNS: ${PrivateDns.label()}")
         m.setOnMenuItemClickListener { item ->
@@ -347,11 +380,8 @@ class BrowserActivity : Activity() {
                 3 -> copy(tab.url)
                 4 -> startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, tab.url), "Share link"))
                 5 -> openHistory()
-                7 -> {
-                    val t = tab
-                    if (Bookmarks.has(t.url)) { Bookmarks.remove(t.url); toast("Bookmark removed") }
-                    else { Bookmarks.add(t.url, t.web?.title?.takeIf { !it.startsWith("http") } ?: t.title); toast("Bookmarked. It's on the start page.") }
-                }
+                7 -> toggleBookmark()
+                9 -> openBookmarks()
                 8 -> setDesktop(tab, !tab.desktop)
                 6 -> PrivateDns.choose(this) {
                     toast("Private DNS: ${PrivateDns.label()}")
@@ -445,7 +475,7 @@ class BrowserActivity : Activity() {
         list.removeAllViews()
         val marks = Bookmarks.all()
         findViewById<View>(R.id.bookmarks_title).visibility = if (marks.isEmpty()) View.GONE else View.VISIBLE
-        marks.forEach { v ->
+        marks.take(5).forEach { v ->
             val host = Uri.parse(v.url).host?.removePrefix("www.") ?: v.url
             val name = v.title.ifBlank { host }
             val row = LinearLayout(this).apply {
@@ -542,9 +572,10 @@ class BrowserActivity : Activity() {
     /** Shows just the site while browsing; the full address while editing. */
     private fun showAddress() {
         val url = tab.url
-        if (url.isEmpty()) { address.text = null; address.contentDescription = null; return }
+        if (url.isEmpty()) { address.text = null; address.contentDescription = null; updateStar(); return }
         address.setText(Uri.parse(url).host?.removePrefix("www.") ?: url)
         address.contentDescription = "Address: $url"
+        updateStar()
     }
 
     /* ---------------------------- web view -------------------------------- */

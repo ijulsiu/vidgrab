@@ -34,6 +34,9 @@ that play plain MP4 or HLS video in the browser.
   original); and keep or mute the sound. The new file goes next to the original in Download/VidGrab and shows in your
   list with its progress. It runs in the background, and the player offers **Convert to MP4** when a file won't play.
 - **App icon shortcuts**: long-press the VidGrab icon for **Paste link**, **Browse** and **Play latest**.
+- **Page bookmarks**: tap **☆** in Browse's address bar to bookmark the page (it turns red); tap again to remove it,
+  hold it to rename. **⋮ > Bookmarks** (or **All bookmarks** on the start page) lists them all, with search;
+  hold one to rename it, ✕ removes it.
 
 ## What's in 3.7
 - **Copied links**: copy a post's link in any app, open VidGrab, and a card offers to save it (Settings > Offer copied links).
