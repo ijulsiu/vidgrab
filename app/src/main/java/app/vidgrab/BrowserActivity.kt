@@ -326,7 +326,9 @@ class BrowserActivity : Activity() {
         t.loading = true
         t.progress = 5
         if (t === tab) { setLoading(true); showProgress(5); showError(t) }
-        webFor(t).loadUrl(u)
+        val web = webFor(t)
+        applyAgent(t, web, Uri.parse(u).host)
+        web.loadUrl(u)
     }
 
     private fun updateTabCount() {
@@ -441,6 +443,24 @@ class BrowserActivity : Activity() {
         if (refreshedAt != null) {
             // A later load of the same page still has them: they aren't from WebView's cache.
             if (load > refreshedAt && refreshedAt >= 0) {
+                val svc = MediaUtil.serviceOf(site)
+                // Other WebView-based downloader apps get fresh pages: try once with the identity they send.
+                if (!t.desktop && plainAgent.isNotEmpty() && svc !in Prefs.plainAgentSites && svc !in agentTried) {
+                    agentTried += svc
+                    Prefs.plainAgentSites = Prefs.plainAgentSites + svc
+                    staleRefreshed[key] = load
+                    applyAgent(t, web)
+                    DebugLog.log("Still expired video addresses after a fresh load of $page: trying $site again as a plain Android WebView, the identity other downloader apps send")
+                    web.clearCache(true)
+                    web.loadUrl(t.url) // a new load, so the new identity is used
+                    if (t === tab) toast("Trying this site with another browser identity")
+                    return
+                }
+                if (svc in Prefs.plainAgentSites) {
+                    Prefs.plainAgentSites = Prefs.plainAgentSites - svc
+                    applyAgent(t, web)
+                    DebugLog.log("Still expired as a plain Android WebView too, so the browser identity isn't the cause: $site goes back to the usual one")
+                }
                 staleRefreshed[key] = -1
                 sitesSendStale += site
                 DebugLog.log("Still expired video addresses after a fresh load of $page: the site itself sent them, so $site isn't reloaded for this again")
@@ -459,6 +479,7 @@ class BrowserActivity : Activity() {
         tab.web?.clearCache(true)
         staleRefreshed.clear()
         sitesSendStale.clear()
+        agentTried.clear()
         DebugLog.log("Cached pages cleared from the menu")
         toast("Cached pages cleared")
         tab.web?.reload()
@@ -694,11 +715,29 @@ class BrowserActivity : Activity() {
     }
 
     private var mobileAgent = ""
+    /** WebView's own identity, "wv" and all, as other WebView-based downloader apps send it. */
+    private var plainAgent = ""
+    /** Sites tried as a plain WebView in this session, so each is tried once. */
+    private val agentTried = HashSet<String>()
 
-    private fun applyAgent(t: Tab, web: WebView) {
+    private fun plainSite(host: String?) = host != null && MediaUtil.serviceOf(host) in Prefs.plainAgentSites
+
+    /** Sets the identity the tab's pages are asked for with: desktop, plain WebView for [host] (see refreshStale), or Chrome. */
+    private fun applyAgent(t: Tab, web: WebView, host: String? = Uri.parse(t.url).host) {
         if (mobileAgent.isEmpty()) mobileAgent = web.settings.userAgentString
-        web.settings.userAgentString = if (t.desktop) desktopAgent(mobileAgent) else mobileAgent
-        t.agent = web.settings.userAgentString
+        val want = when {
+            t.desktop -> desktopAgent(mobileAgent)
+            plainSite(host) && plainAgent.isNotEmpty() -> plainAgent
+            else -> mobileAgent
+        }
+        if (web.settings.userAgentString != want) web.settings.userAgentString = want
+        t.agent = want
+    }
+
+    private fun identity(t: Tab) = when {
+        t.desktop -> "desktop"
+        t.agent == plainAgent && plainAgent.isNotEmpty() -> "plain WebView"
+        else -> "Chrome"
     }
 
     /** Moves the address bar and its progress line below the page (Settings > Address bar at the bottom). */
@@ -760,6 +799,7 @@ class BrowserActivity : Activity() {
         // Let pages start videos themselves, like Chrome does: hover previews on video sites call play() without a tap,
         // and WebView otherwise refuses until you've tapped that page. Ad networks (the usual noisy autoplay) are blocked.
         s.mediaPlaybackRequiresUserGesture = false
+        if (plainAgent.isEmpty()) plainAgent = s.userAgentString
         // Same identity as the share panel, so sites see one browser and logins carry over.
         s.userAgentString = s.userAgentString.replace("; wv", "").replace(Regex("""Version/\S+ """), "")
         applyAgent(t, web)
@@ -808,6 +848,12 @@ class BrowserActivity : Activity() {
                     return true
                 }
                 if (request.isForMainFrame && t.error != null) { t.error = null; if (t === tab) showError(t) }
+                // Moving to or from a site visited as a plain WebView: switch identity before the page is asked for.
+                if (request.isForMainFrame && request.method.equals("GET", true) && !t.desktop) {
+                    val before = view.settings.userAgentString
+                    applyAgent(t, view, url.host)
+                    if (view.settings.userAgentString != before) { view.loadUrl(url.toString()); return true }
+                }
                 return false
             }
 
@@ -819,7 +865,7 @@ class BrowserActivity : Activity() {
             }
 
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
-                DebugLog.log("Browse page: ${DebugLog.clean(url)} (Private DNS: ${PrivateDns.label()}, ad blocking ${if (Prefs.blockAds) "on" else "off"})")
+                DebugLog.log("Browse page: ${DebugLog.clean(url)} (Private DNS: ${PrivateDns.label()}, ad blocking ${if (Prefs.blockAds) "on" else "off"}, identity ${identity(t)})")
                 t.loading = true
                 t.checked.clear()
                 t.loadId++
@@ -1054,7 +1100,13 @@ class BrowserActivity : Activity() {
                     val all = synchronized(t.found) { t.found.toList() }
                     val pick = when {
                         src == null -> all
-                        else -> all.filter { it.first == src }.ifEmpty { listOf(src to mapOf("Referer" to page)) }
+                        else -> {
+                            val mine = all.filter { it.first == src }.ifEmpty { listOf(src to mapOf("Referer" to page)) }
+                            // The other qualities' playlists, for sites that give each quality its own (the panel groups them).
+                            val more = if (!MediaUtil.isHls(src)) emptyList()
+                                else all.filter { it.first != src && MediaUtil.isHls(it.first) && MediaUtil.sameVideoStreams(src, null, it.first, null) }
+                            mine + more
+                        }
                     }
                     val items = JSONArray()
                     pick.forEach { (u, h) -> items.put(JSONObject().put("url", u).put("headers", JSONObject(h as Map<*, *>))) }

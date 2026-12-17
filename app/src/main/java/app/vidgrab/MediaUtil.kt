@@ -162,6 +162,21 @@ object MediaUtil {
     fun stripQuery(url: String) = url.substringBefore('#').substringBefore('?')
 
     /**
+     * Two playlists that are qualities of one video, where the site gives each quality its own playlist (Pornhub:
+     * .../441234/1080P_4000K_441234.mp4/master.m3u8 next to .../441234/720P_4000K_441234.mp4/master.m3u8).
+     * Same site, and either the same folder above their own folders or the same length to the second.
+     */
+    fun sameVideoStreams(a: String, aSec: Double?, b: String, bSec: Double?): Boolean {
+        val ha = runCatching { java.net.URI(stripQuery(a)).host }.getOrNull() ?: return false
+        val hb = runCatching { java.net.URI(stripQuery(b)).host }.getOrNull() ?: return false
+        if (serviceOf(ha) != serviceOf(hb)) return false
+        if (aSec != null && bSec != null && aSec >= 30 && kotlin.math.abs(aSec - bSec) <= 1.0) return true
+        val ga = folderOf(folderOf(a))
+        val depth = pathOf(ga).trim('/').split('/').count { it.isNotEmpty() }
+        return depth >= 2 && ga == folderOf(folderOf(b))
+    }
+
+    /**
      * What a signed media address says about itself, without its secret parts: whether it has expired (by this
      * phone's clock), the start of an internet address it is tied to if it names one, and its field names.
      * Null when the address has no query. For Debug info, so a server refusing the file can be explained.

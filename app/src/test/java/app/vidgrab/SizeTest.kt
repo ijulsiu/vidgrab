@@ -183,3 +183,25 @@ class SizeTest {
         assertNull(MediaUtil.tokenExpired("https://h.test/a.mp4", now))
     }
 }
+
+class SameVideoStreamsTest {
+    private val base = "https://ev-h.phncdn.com/hls/videos/202311/15/441234"
+
+    @Test
+    fun qualitiesInNeighbouringFoldersAreOneVideo() {
+        val hd = "$base/1080P_4000K_441234.mp4/master.m3u8?validfrom=1&validto=2&hash=x"
+        val sd = "$base/480P_2000K_441234.mp4/master.m3u8?validfrom=1&validto=2&hash=y"
+        org.junit.Assert.assertTrue(MediaUtil.sameVideoStreams(hd, null, sd, null))
+    }
+
+    @Test
+    fun otherVideosAndSitesAreNot() {
+        val a = "$base/1080P_4000K_441234.mp4/master.m3u8"
+        val other = "https://ev-h.phncdn.com/hls/videos/202311/15/999999/720P_4000K_999999.mp4/master.m3u8"
+        org.junit.Assert.assertFalse(MediaUtil.sameVideoStreams(a, 600.0, other, 412.0))
+        org.junit.Assert.assertFalse(MediaUtil.sameVideoStreams(a, null, "https://cdn.example.test/v/441234/x.mp4/master.m3u8", null))
+        // Shallow addresses share a folder by accident: only the same length counts there.
+        org.junit.Assert.assertFalse(MediaUtil.sameVideoStreams("https://cdn.test/a/master.m3u8", null, "https://cdn.test/b/master.m3u8", null))
+        org.junit.Assert.assertTrue(MediaUtil.sameVideoStreams("https://cdn.test/a/master.m3u8", 1020.0, "https://cdn.test/b/master.m3u8", 1020.4))
+    }
+}

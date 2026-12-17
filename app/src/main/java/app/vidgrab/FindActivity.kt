@@ -732,14 +732,21 @@ class FindActivity : Activity() {
                     out += Choice("Original", 0, false, size = size, estimate = est) { d -> enqueueHls(c, null, null, false, d) }
                     out += Choice("Sound only", 0, true) { d -> enqueueHls(c, null, null, true, d) }
                 } else {
-                    val vs = pl.variants.sortedWith(compareByDescending<Variant> { it.pixels }.thenByDescending { it.bandwidth })
-                    Ui.firstOfEachHeight(vs.map { it.height }).forEach { i ->
-                        val v = vs[i]
-                        val size = c.durationSec?.let { MediaUtil.sizeFromBitrate(v.bandwidth, it) }
-                        out += Choice(Ui.quality(v.height), v.height, false, size = size, estimate = true) { d -> enqueueHls(c, pl, v, false, d) }
+                    // Some sites give each quality its own playlist: offer the qualities of all of them.
+                    val group = listOf(c) + all.filter {
+                        it !== c && it.kind == Kind.HLS && it.master != null &&
+                            MediaUtil.sameVideoStreams(c.url, c.durationSec, it.url, it.durationSec)
+                    }
+                    val vs = group.flatMap { g -> g.master!!.variants.map { v -> Triple(g, g.master!!, v) } }
+                        .sortedWith(compareByDescending<Triple<Candidate, Playlist.Master, Variant>> { it.third.pixels }.thenByDescending { it.third.bandwidth })
+                    Ui.firstOfEachHeight(vs.map { it.third.height }).forEach { i ->
+                        val (g, gpl, v) = vs[i]
+                        val size = (g.durationSec ?: c.durationSec)?.let { MediaUtil.sizeFromBitrate(v.bandwidth, it) }
+                        out += Choice(Ui.quality(v.height), v.height, false, size = size, estimate = true) { d -> enqueueHls(g, gpl, v, false, d) }
                     }
                     // The smallest stream carries the same sound.
-                    out += Choice("Sound only", 0, true) { d -> enqueueHls(c, pl, vs.last(), true, d) }
+                    val (sg, spl, sv) = vs.last()
+                    out += Choice("Sound only", 0, true) { d -> enqueueHls(sg, spl, sv, true, d) }
                 }
             }
             Kind.DASH -> {
@@ -1135,6 +1142,14 @@ class FindActivity : Activity() {
                   var html = document.documentElement.innerHTML;
                   var re = /https?:\\?\/\\?\/[^"'\s<>]+?\.(m3u8|mp4)[^"'\s<>]*/gi, m;
                   while ((m = re.exec(html)) !== null) rep(m[0].replace(/\\\//g, '/').replace(/\\u0026/gi, '&').replace(/&amp;/g, '&'));
+                } catch(e) {}
+                // Players that list every quality in a flashvars object (Pornhub) only load one of them.
+                try {
+                  for (var k in window) {
+                    if (k.indexOf('flashvars') !== 0) continue;
+                    var md = window[k] && window[k].mediaDefinitions;
+                    if (md && md.forEach) md.forEach(function(d){ if (d && d.videoUrl && /m3u8/i.test(d.videoUrl)) rep(d.videoUrl); });
+                  }
                 } catch(e) {}
               }
               setInterval(scan, 1500);

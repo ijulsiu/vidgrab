@@ -23,6 +23,14 @@ object Prefs {
     const val N_TITLE_DATE = "title_date"
     const val N_CODE = "code"
 
+    /**
+     * Sites the browser visits as a plain Android WebView (the identity other downloader apps send) instead of as
+     * Chrome, because they sent out-of-date pages to Chrome. Added and removed automatically; see BrowserActivity.
+     */
+    var plainAgentSites: Set<String>
+        get() = sp.getStringSet("plain_agent_sites", emptySet())?.toSet() ?: emptySet()
+        set(v) = sp.edit().putStringSet("plain_agent_sites", v).apply()
+
     var quality: String
         get() = sp.getString("quality", Q_ASK) ?: Q_ASK
         set(v) = sp.edit().putString("quality", v).apply()

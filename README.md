@@ -25,6 +25,17 @@ that play plain MP4 or HLS video in the browser.
 - **Settings** has the default quality, Wi-Fi only, captions, subtitles, file names, and **Show debug info** for
   reporting a site that doesn't work (no cookies or passwords in it).
 
+## What's in 4.0.1
+- **Every quality on Pornhub**: the site gives each quality its own playlist and its player loads only one, so
+  the Save panel offered a single quality (often 1080p). VidGrab now reads the qualities the page lists and puts
+  them all on one row, each with its size.
+- **Previews on later pages, take 4**: other WebView-based downloader apps get fresh preview addresses where
+  VidGrab got expired ones. VidGrab tells sites it is Chrome; those apps say they are a plain Android WebView.
+  When a site still sends expired addresses after a fresh load, VidGrab now loads the page once more with the
+  plain WebView identity. If that works, it keeps using that identity on that site; if not, it goes back to the
+  usual one and Debug info says the identity wasn't the cause. Each Browse page line in Debug info names the
+  identity used.
+
 ## What's in 4.0
 - **Picks up where you stopped**: videos a minute or longer reopen at the spot you left them, with a
   "Start over" button for a few seconds. A video counts as watched once you reach 90% (or the last 10 seconds).
