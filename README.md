@@ -30,6 +30,9 @@ that play plain MP4 or HLS video in the browser.
   blocked a page's videos until you had tapped that page, so thumbnail previews stopped working on new pages.
 - **Lighter video finder**: on long thumbnail pages it reports each video once and reads the whole page less
   often, so scrolling stays smooth.
+- **Organize bookmarks**: in **⋮ > Bookmarks**, hold a bookmark to **Move up**, **Move down**, **Move to top**,
+  **Put in folder** (pick one or make a new one), rename or remove it. Folders are listed A to Z after the
+  bookmarks that aren't in one; hold a folder's name to rename it or remove it (its bookmarks stay).
 - **VidGrab home** button (the house, left of the address bar, also in ⋮) goes straight back to your saved
   videos from any page. Your open tabs are kept for next time.
 

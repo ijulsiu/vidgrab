@@ -29,8 +29,55 @@ import org.json.JSONObject
 import java.util.Calendar
 import java.util.Date
 
-/** One page opened in Browse. */
-class Visit(val url: String, var title: String, var time: Long)
+/** One page opened in Browse (or bookmarked: then it may sit in a folder). */
+class Visit(val url: String, var title: String, var time: Long, var folder: String = "")
+
+/**
+ * Bookmarks in your own order, optionally in folders. Kept apart from storage so it can be tested.
+ * The screen shows bookmarks without a folder first, then each folder (A to Z) with its bookmarks in list order.
+ */
+class BookmarkList {
+    val items = ArrayList<Visit>()
+
+    fun folders(): List<String> = items.map { it.folder }.filter { it.isNotEmpty() }.distinct().sortedWith(String.CASE_INSENSITIVE_ORDER)
+
+    /** Swaps with the neighbour in the same folder. False when it's already at that end. */
+    fun move(url: String, up: Boolean): Boolean {
+        val i = items.indexOfFirst { it.url == url }
+        if (i < 0) return false
+        val f = items[i].folder
+        val range = if (up) (i - 1 downTo 0) else (i + 1 until items.size)
+        val j = range.firstOrNull { items[it].folder == f } ?: return false
+        val tmp = items[i]; items[i] = items[j]; items[j] = tmp
+        return true
+    }
+
+    /** First in its folder. */
+    fun toTop(url: String) {
+        val i = items.indexOfFirst { it.url == url }
+        if (i <= 0) return
+        items.add(0, items.removeAt(i))
+    }
+
+    fun setFolder(url: String, folder: String) { items.firstOrNull { it.url == url }?.folder = folder.trim() }
+
+    fun renameFolder(old: String, new: String) {
+        val n = new.trim()
+        if (old.isEmpty()) return
+        items.filter { it.folder == old }.forEach { it.folder = n }
+    }
+
+    /** The folder goes; its bookmarks stay, outside any folder. */
+    fun deleteFolder(name: String) = renameFolder(name, "")
+
+    /** Rows for the screen: bookmarks with no folder, then a folder name (String) followed by its bookmarks. */
+    fun grouped(): List<Any> {
+        val out = ArrayList<Any>()
+        out.addAll(items.filter { it.folder.isEmpty() })
+        folders().forEach { f -> out.add(f); out.addAll(items.filter { it.folder == f }) }
+        return out
+    }
+}
 
 /** The history list's rules, kept apart from storage so they can be tested. Newest first. */
 class HistoryList(private val cap: Int = 1000) {
@@ -101,47 +148,48 @@ object HistoryStore {
 /** Pages you bookmarked in Browse, newest first. */
 object Bookmarks {
     private lateinit var sp: SharedPreferences
-    private val list = ArrayList<Visit>()
+    private val list = BookmarkList()
 
     @Synchronized
     fun init(ctx: Context) {
         if (::sp.isInitialized) return
         sp = ctx.applicationContext.getSharedPreferences("bookmarks", Context.MODE_PRIVATE)
         val arr = runCatching { JSONArray(sp.getString("items", "[]")) }.getOrDefault(JSONArray())
-        for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { list += Visit(it.optString("u"), it.optString("t"), it.optLong("d")) }
+        for (i in 0 until arr.length()) arr.optJSONObject(i)?.let {
+            list.items += Visit(it.optString("u"), it.optString("t"), it.optLong("d"), it.optString("f"))
+        }
     }
 
-    @Synchronized fun all(): List<Visit> = list.toList()
-    @Synchronized fun has(url: String) = list.any { it.url == url }
+    @Synchronized fun all(): List<Visit> = list.items.toList()
+    @Synchronized fun has(url: String) = list.items.any { it.url == url }
+    @Synchronized fun get(url: String): Visit? = list.items.firstOrNull { it.url == url }
+    @Synchronized fun folders(): List<String> = list.folders()
+    @Synchronized fun grouped(): List<Any> = list.grouped()
 
     @Synchronized
     fun add(url: String, title: String) {
         if (has(url) || !url.startsWith("http")) return
-        list.add(0, Visit(url, title, System.currentTimeMillis()))
+        list.items.add(0, Visit(url, title, System.currentTimeMillis()))
         save()
     }
 
-    @Synchronized fun remove(url: String) { list.removeAll { it.url == url }; save() }
-
-    @Synchronized
-    fun rename(url: String, title: String) {
-        val i = list.indexOfFirst { it.url == url }
-        if (i < 0) return
-        list[i].title = title.trim()
-        save()
-    }
+    @Synchronized fun remove(url: String) { list.items.removeAll { it.url == url }; save() }
+    @Synchronized fun rename(url: String, title: String) { get(url)?.title = title.trim(); save() }
+    @Synchronized fun move(url: String, up: Boolean): Boolean = list.move(url, up).also { if (it) save() }
+    @Synchronized fun toTop(url: String) { list.toTop(url); save() }
+    @Synchronized fun setFolder(url: String, folder: String) { list.setFolder(url, folder); save() }
+    @Synchronized fun renameFolder(old: String, new: String) { list.renameFolder(old, new); save() }
+    @Synchronized fun deleteFolder(name: String) { list.deleteFolder(name); save() }
 
     @Synchronized
     fun search(q: String): List<Visit> {
         val t = q.trim()
-        return if (t.isEmpty()) list.toList() else list.filter { it.title.contains(t, true) || it.url.contains(t, true) }
+        return if (t.isEmpty()) all() else list.items.filter { it.title.contains(t, true) || it.url.contains(t, true) || it.folder.contains(t, true) }
     }
-
-    @Synchronized fun get(url: String): Visit? = list.firstOrNull { it.url == url }
 
     private fun save() {
         val arr = JSONArray()
-        list.forEach { arr.put(JSONObject().put("u", it.url).put("t", it.title).put("d", it.time)) }
+        list.items.forEach { arr.put(JSONObject().put("u", it.url).put("t", it.title).put("d", it.time).put("f", it.folder)) }
         sp.edit().putString("items", arr.toString()).apply()
     }
 }
@@ -153,6 +201,7 @@ object Bookmarks {
 class HistoryActivity : Activity() {
 
     private val bookmarks by lazy { intent.getStringExtra(EXTRA_MODE) == MODE_BOOKMARKS }
+    private var tip: TextView? = null
 
     private lateinit var listView: ListView
     private lateinit var empty: TextView
@@ -207,6 +256,15 @@ class HistoryActivity : Activity() {
             setPadding(dp(20), dp(24), dp(20), 0)
         }
         root.addView(empty)
+        if (bookmarks) {
+            tip = TextView(this).apply {
+                text = "Hold a bookmark to move it, put it in a folder or rename it. Hold a folder's name to rename or remove the folder."
+                textSize = 13f
+                setTextColor(getColor(R.color.text_dim))
+                setPadding(dp(20), 0, dp(20), dp(4))
+            }
+            root.addView(tip)
+        }
         listView = ListView(this).apply {
             divider = null
             adapter = this@HistoryActivity.adapter
@@ -220,7 +278,12 @@ class HistoryActivity : Activity() {
 
     private fun refresh() {
         val q = search.text.toString()
-        adapter.rows = if (bookmarks) Bookmarks.search(q) else rowsFor(HistoryStore.search(q))
+        adapter.rows = when {
+            bookmarks && q.isBlank() -> Bookmarks.grouped()
+            bookmarks -> Bookmarks.search(q)
+            else -> rowsFor(HistoryStore.search(q))
+        }
+        tip?.visibility = if (bookmarks && q.isBlank() && adapter.rows.isNotEmpty()) View.VISIBLE else View.GONE
         adapter.notifyDataSetChanged()
         val none = adapter.rows.isEmpty()
         empty.visibility = if (none) View.VISIBLE else View.GONE
@@ -279,7 +342,16 @@ class HistoryActivity : Activity() {
                     setPadding(dp(20), dp(16), dp(20), dp(6))
                     isFocusable = false
                 }
-                tv.text = row
+                tv.text = if (bookmarks) "▸ $row" else row
+                if (bookmarks) {
+                    tv.isLongClickable = true
+                    tv.isFocusable = true
+                    tv.setBackgroundResource(R.drawable.btn_text)
+                    tv.contentDescription = "Folder $row. Hold for options"
+                    tv.setOnLongClickListener { folderMenu(row); true }
+                } else {
+                    tv.setOnLongClickListener(null)
+                }
                 return tv
             }
             val v = row as Visit
@@ -290,11 +362,11 @@ class HistoryActivity : Activity() {
             val remove = holder.getChildAt(1) as Button
             val host = Uri.parse(v.url).host?.removePrefix("www.") ?: v.url
             title.text = v.title.ifBlank { host }
-            meta.text = if (bookmarks) host else "$host · ${DateFormat.getTimeFormat(this@HistoryActivity).format(Date(v.time))}"
+            meta.text = if (bookmarks) (if (v.folder.isNotEmpty() && search.text.isNotBlank()) "${v.folder} · $host" else host) else "$host · ${DateFormat.getTimeFormat(this@HistoryActivity).format(Date(v.time))}"
             holder.contentDescription = "${title.text}, $host"
             holder.setOnClickListener { open(v) }
             if (bookmarks) {
-                holder.setOnLongClickListener { rename(v); true }
+                holder.setOnLongClickListener { organize(v); true }
                 remove.contentDescription = "Remove bookmark ${title.text}"
                 remove.setOnClickListener {
                     Bookmarks.remove(v.url); refresh()
@@ -336,7 +408,64 @@ class HistoryActivity : Activity() {
         return row
     }
 
-    private fun rename(v: Visit) = renameBookmark(this, v.url) { refresh() }
+    /** Hold a bookmark: move it, file it, rename it or remove it. */
+    private fun organize(v: Visit) {
+        val acts = ArrayList<Pair<String, () -> Unit>>()
+        acts += "Move up" to { if (!Bookmarks.move(v.url, true)) toast("It's already first") ; refresh() }
+        acts += "Move down" to { if (!Bookmarks.move(v.url, false)) toast("It's already last"); refresh() }
+        acts += "Move to top" to { Bookmarks.toTop(v.url); refresh() }
+        acts += (if (v.folder.isEmpty()) "Put in folder" else "Move to another folder") to { pickFolder(v) }
+        acts += "Rename" to { renameBookmark(this, v.url) { refresh() } }
+        acts += "Remove" to { Bookmarks.remove(v.url); refresh(); toast("Bookmark removed") }
+        AlertDialog.Builder(this)
+            .setTitle(v.title.ifBlank { Uri.parse(v.url).host ?: v.url })
+            .setItems(acts.map { it.first }.toTypedArray()) { _, i -> acts[i].second() }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun pickFolder(v: Visit) {
+        val folders = Bookmarks.folders().filter { it != v.folder }
+        val names = ArrayList<String>()
+        if (v.folder.isNotEmpty()) names += "No folder"
+        names += folders
+        names += "New folder…"
+        AlertDialog.Builder(this)
+            .setTitle("Put in folder")
+            .setItems(names.toTypedArray()) { _, i ->
+                when (val n = names[i]) {
+                    "New folder…" -> askName("New folder", "", "Create") { f -> if (f.isNotBlank()) { Bookmarks.setFolder(v.url, f); refresh() } }
+                    "No folder" -> { Bookmarks.setFolder(v.url, ""); refresh() }
+                    else -> { Bookmarks.setFolder(v.url, n); refresh() }
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun folderMenu(name: String) {
+        AlertDialog.Builder(this)
+            .setTitle(name)
+            .setItems(arrayOf("Rename folder", "Remove folder (keeps its bookmarks)")) { _, i ->
+                if (i == 0) askName("Rename folder", name, "Save") { n -> if (n.isNotBlank()) { Bookmarks.renameFolder(name, n); refresh() } }
+                else { Bookmarks.deleteFolder(name); refresh(); toast("Folder removed. Its bookmarks are still here.") }
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun askName(title: String, current: String, ok: String, done: (String) -> Unit) {
+        val field = EditText(this).apply {
+            setText(current); setSelection(text.length); setSingleLine(); hint = "Name"
+            setTextColor(getColor(R.color.text)); setHintTextColor(getColor(R.color.text_dim))
+        }
+        val box = android.widget.FrameLayout(this).apply { setPadding(dp(20), dp(8), dp(20), 0); addView(field) }
+        AlertDialog.Builder(this).setTitle(title).setView(box)
+            .setPositiveButton(ok) { _, _ -> done(field.text.toString().trim()) }
+            .setNegativeButton("Cancel", null).show()
+    }
+
+    private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
