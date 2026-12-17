@@ -1015,11 +1015,15 @@ class FindActivity : Activity() {
         internal val SNIFF_JS = """
             (function(){
               if (window.__vidgrab) return; window.__vidgrab = 1;
+              // Each address is reported once per page, so long thumbnail pages don't flood the app every scan.
+              var seen = {}, seenAt = location.href;
               function rep(u){
                 try {
                   if (!u) return; u = String(u);
                   if (u.indexOf('blob:') === 0 || u.indexOf('data:') === 0) return;
                   var a = document.createElement('a'); a.href = u; u = a.href;
+                  if (seenAt !== location.href) { seen = {}; seenAt = location.href; }
+                  if (seen[u]) return; seen[u] = 1;
                   if (/^https?:/i.test(u) && window.VidGrab) VidGrab.found(u, location.href);
                 } catch(e) {}
               }
@@ -1035,7 +1039,8 @@ class FindActivity : Activity() {
                   window.fetch = function(i){ check(typeof i === 'string' ? i : (i && i.url)); return of.apply(this, arguments); };
                 }
               } catch(e) {}
-              function scan(){
+              var ticks = 0;
+              function scan(full){
                 try {
                   var vs = document.querySelectorAll('video, video source');
                   for (var i = 0; i < vs.length; i++) rep(vs[i].currentSrc || vs[i].src);
@@ -1046,6 +1051,9 @@ class FindActivity : Activity() {
                     if (it) { rep(it.file); (it.sources || []).forEach(function(s){ rep(s.file); }); }
                   }
                 } catch(e) {}
+                // Reading the whole page is slow on long pages: often at first, then every 9 seconds.
+                ticks++;
+                if (full !== true && ticks > 8 && ticks % 6 !== 0) return;
                 try {
                   var html = document.documentElement.innerHTML;
                   var re = /https?:\\?\/\\?\/[^"'\s<>]+?\.(m3u8|mp4)[^"'\s<>]*/gi, m;
@@ -1053,7 +1061,8 @@ class FindActivity : Activity() {
                 } catch(e) {}
               }
               setInterval(scan, 1500);
-              document.addEventListener('DOMContentLoaded', scan);
+              document.addEventListener('DOMContentLoaded', function(){ scan(true); });
+              window.addEventListener('load', function(){ scan(true); });
               // Also nudge players inside iframes, where the page-level script can't reach.
               window.addEventListener('load', function(){
                 if (window.top === window) return;

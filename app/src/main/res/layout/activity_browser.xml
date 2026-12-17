@@ -18,10 +18,22 @@
             android:layout_height="wrap_content"
             android:background="@color/bg"
             android:gravity="center_vertical"
-            android:paddingStart="12dp"
+            android:paddingStart="2dp"
             android:paddingTop="8dp"
             android:paddingEnd="4dp"
             android:paddingBottom="8dp">
+
+            <!-- Home: back to VidGrab's saved videos, however deep in the web you are. Tabs are kept. -->
+            <ImageButton
+                android:id="@+id/home"
+                android:layout_width="44dp"
+                android:layout_height="48dp"
+                android:layout_marginEnd="4dp"
+                android:background="@drawable/btn_text"
+                android:contentDescription="VidGrab home"
+                android:scaleType="center"
+                android:src="@drawable/ic_home"
+                android:stateListAnimator="@animator/press" />
 
             <!-- The address box: the address, load progress in numbers, and reload/stop at its end.
                  addStatesFromChildren lets the box show its focus outline while you type. -->

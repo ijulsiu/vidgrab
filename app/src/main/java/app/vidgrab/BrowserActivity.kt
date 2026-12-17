@@ -125,6 +125,7 @@ class BrowserActivity : Activity() {
         more.setOnClickListener { showMenu() }
         reload.setOnClickListener { reloadOrStop() }
         star.setOnClickListener { toggleBookmark() }
+        findViewById<View>(R.id.home).setOnClickListener { goHome() }
         star.setOnLongClickListener {
             if (Bookmarks.has(tab.url)) HistoryActivity.renameBookmark(this, tab.url) { fillBookmarks() } else toggleBookmark()
             true
@@ -199,6 +200,12 @@ class BrowserActivity : Activity() {
     private fun openBookmarks() {
         @Suppress("DEPRECATION") startActivityForResult(
             Intent(this, HistoryActivity::class.java).putExtra(HistoryActivity.EXTRA_MODE, HistoryActivity.MODE_BOOKMARKS), REQ_HISTORY)
+    }
+
+    /** Back to the saved videos screen. Open tabs are saved and come back next time you Browse. */
+    private fun goHome() {
+        startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+        finish()
     }
 
     private fun toggleBookmark() {
@@ -362,6 +369,7 @@ class BrowserActivity : Activity() {
     private fun showMenu() {
         val page = tab.url.isNotEmpty()
         val m = PopupMenu(this, more)
+        m.menu.add(Menu.NONE, 10, 0, "VidGrab home")
         m.menu.add(Menu.NONE, 1, 1, "New tab")
         if (page) {
             m.menu.add(Menu.NONE, 2, 2, if (tab.loading) "Stop loading" else "Reload")
@@ -381,6 +389,7 @@ class BrowserActivity : Activity() {
                 4 -> startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, tab.url), "Share link"))
                 5 -> openHistory()
                 7 -> toggleBookmark()
+                10 -> goHome()
                 9 -> openBookmarks()
                 8 -> setDesktop(tab, !tab.desktop)
                 6 -> PrivateDns.choose(this) {
@@ -602,6 +611,9 @@ class BrowserActivity : Activity() {
         // Links that ask for a new window open here instead: no pop-up windows.
         s.setSupportMultipleWindows(false)
         s.javaScriptCanOpenWindowsAutomatically = false
+        // Let pages start videos themselves, like Chrome does: hover previews on video sites call play() without a tap,
+        // and WebView otherwise refuses until you've tapped that page. Ad networks (the usual noisy autoplay) are blocked.
+        s.mediaPlaybackRequiresUserGesture = false
         // Same identity as the share panel, so sites see one browser and logins carry over.
         s.userAgentString = s.userAgentString.replace("; wv", "").replace(Regex("""Version/\S+ """), "")
         applyAgent(t, web)

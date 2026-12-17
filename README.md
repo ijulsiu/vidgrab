@@ -25,6 +25,14 @@ that play plain MP4 or HLS video in the browser.
 - **Settings** has the default quality, Wi-Fi only, captions, subtitles, file names, and **Show debug info** for
   reporting a site that doesn't work (no cookies or passwords in it).
 
+## What's in 3.9
+- **Hover previews in Browse**: pages can now start their own videos, as in Chrome. Before, Android's WebView
+  blocked a page's videos until you had tapped that page, so thumbnail previews stopped working on new pages.
+- **Lighter video finder**: on long thumbnail pages it reports each video once and reads the whole page less
+  often, so scrolling stays smooth.
+- **VidGrab home** button (the house, left of the address bar, also in ⋮) goes straight back to your saved
+  videos from any page. Your open tabs are kept for next time.
+
 ## What's in 3.8
 - **Subtitles in the player**: subtitles VidGrab saved with a video turn on by themselves (in your phone's language
   when there is one). Tap **CC** to switch tracks, turn them off, **Load subtitle file** (any .srt or .vtt on your
