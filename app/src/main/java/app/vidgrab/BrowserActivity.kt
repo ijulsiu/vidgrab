@@ -783,8 +783,17 @@ class BrowserActivity : Activity() {
             headers["Accept-Encoding"] = "identity"
             CookieManager.getInstance().getCookie(url)?.takeIf { it.isNotBlank() }?.let { headers["Cookie"] = it }
             Thread {
-                DebugLog.log("Video check ${DebugLog.clean(url).take(110)}: ${PrivateDns.check(url, headers)}")
+                val token = MediaUtil.tokenInfo(url, System.currentTimeMillis() / 1000)?.let { "; token $it" }.orEmpty()
+                DebugLog.log("Video check ${DebugLog.clean(url).take(110)}: ${PrivateDns.check(url, headers)}$token")
             }.start()
+        }
+
+        /** The first videos that do play on a page, to compare with ones that fail (see SNIFF_JS). */
+        @JavascriptInterface
+        fun playing(url: String?) {
+            if (url == null || !url.startsWith("http") || logCount.incrementAndGet() > 60) return
+            val token = MediaUtil.tokenInfo(url, System.currentTimeMillis() / 1000)?.let { "; token $it" }.orEmpty()
+            DebugLog.log("Video playing ${DebugLog.clean(url).take(110)}$token")
         }
     }
 

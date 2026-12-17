@@ -1186,6 +1186,18 @@ class FindActivity : Activity() {
                   if (VidGrab.check && src) VidGrab.check(src);
                 } catch(e) {}
               }, true);
+              // The first two videos that do play, to compare with the ones that fail.
+              var played = 0;
+              document.addEventListener('playing', function(ev){
+                try {
+                  var t = ev.target;
+                  if (!t || t.tagName !== 'VIDEO' || played >= 2 || !window.VidGrab || !VidGrab.playing) return;
+                  var src = String(t.currentSrc || t.src || '');
+                  if (!/^https?:/.test(src)) return;
+                  played++;
+                  VidGrab.playing(src);
+                } catch(e) {}
+              }, true);
               // Also nudge players inside iframes, where the page-level script can't reach.
               window.addEventListener('load', function(){
                 if (window.top === window) return;

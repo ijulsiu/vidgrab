@@ -154,4 +154,22 @@ class SizeTest {
         }
         assert(PrivateDns.check("http://127.0.0.1:1/x", emptyMap()).startsWith("failed: "))
     }
+
+    @Test
+    fun tokenInfoTellsExpiryAndBindingWithoutSecrets() {
+        val now = 1_766_000_000L
+        val url = "https://kw.phncdn.com/v/360P_fb.mp4?validfrom=${now - 600}&validto=${now + 2700}&rate=500k&ip=203.0.113.77&hash=SECRETabc%2Fdef"
+        val info = MediaUtil.tokenInfo(url, now)!!
+        assertEquals("valid for 45 min more, tied to address 203.0.x.x, fields validfrom,validto,rate,ip,hash", info)
+        assert(!info.contains("SECRET") && !info.contains("113.77"))
+
+        assertEquals("expired 3 h ago, fields validto,hash",
+            MediaUtil.tokenInfo("https://h.test/a.mp4?validto=${now - 3 * 3600}&hash=x", now))
+        // Akamai style, milliseconds, inside one field.
+        assertEquals("expired 2 min ago, fields hdnea",
+            MediaUtil.tokenInfo("https://h.test/a.mp4?hdnea=st=1~exp=${(now - 120) * 1000}~hmac=ff", now))
+        assertEquals("not valid for another 2 h, fields validfrom",
+            MediaUtil.tokenInfo("https://h.test/a.mp4?validfrom=${now + 7200}", now))
+        assertNull(MediaUtil.tokenInfo("https://h.test/a.mp4", now))
+    }
 }

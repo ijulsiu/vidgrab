@@ -161,6 +161,35 @@ object MediaUtil {
     /** URL without query or fragment, for matching the same playlist fetched with different tokens. */
     fun stripQuery(url: String) = url.substringBefore('#').substringBefore('?')
 
+    /**
+     * What a signed media address says about itself, without its secret parts: whether it has expired (by this
+     * phone's clock), the start of an internet address it is tied to if it names one, and its field names.
+     * Null when the address has no query. For Debug info, so a server refusing the file can be explained.
+     */
+    fun tokenInfo(url: String, nowSec: Long): String? {
+        val q = runCatching { java.net.URLDecoder.decode(url.substringAfter('?', "").substringBefore('#'), "UTF-8") }
+            .getOrNull()?.takeIf { it.isNotEmpty() } ?: return null
+        fun epoch(names: String): Long? = Regex("""(?:^|[&~;])(?:$names)=(\d{10,13})(?:$|[&~;])""").find(q)
+            ?.groupValues?.get(1)?.toLong()?.let { if (it > 100_000_000_000L) it / 1000 else it }
+        fun span(sec: Long): String = when {
+            sec < 90 -> "$sec s"
+            sec < 5400 -> "${sec / 60} min"
+            sec < 172_800 -> "${sec / 3600} h"
+            else -> "${sec / 86_400} days"
+        }
+        val parts = ArrayList<String>()
+        epoch("validto|expires|expire|exp|e|et")?.let { to ->
+            parts += if (to < nowSec) "expired ${span(nowSec - to)} ago" else "valid for ${span(to - nowSec)} more"
+        }
+        epoch("validfrom|start|st")?.let { from -> if (from > nowSec + 60) parts += "not valid for another ${span(from - nowSec)}" }
+        Regex("""(?<![\d.])(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}(?![\d.])""").find(q)?.let { m ->
+            parts += "tied to address ${m.groupValues[1]}.${m.groupValues[2]}.x.x"
+        }
+        val names = q.split('&').map { it.substringBefore('=') }.filter { Regex("""[A-Za-z_][\w-]{0,20}""").matches(it) }.distinct()
+        if (names.isNotEmpty()) parts += "fields " + names.joinToString(",")
+        return parts.joinToString(", ").ifEmpty { null }
+    }
+
     /** "820 KB", "4.2 MB", "45 MB", "1.3 GB": short enough for a quality chip. */
     fun sizeText(bytes: Long): String {
         val kb = bytes / 1024.0

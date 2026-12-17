@@ -25,6 +25,12 @@ that play plain MP4 or HLS video in the browser.
 - **Settings** has the default quality, Wi-Fi only, captions, subtitles, file names, and **Show debug info** for
   reporting a site that doesn't work (no cookies or passwords in it).
 
+## What's in 3.10.1
+- **Better video checks in Debug info**: a failing video's check now says whether the address's token has
+  expired by the phone's clock and, if the address names one, the first half of the internet address it is
+  tied to (never the token itself). The first videos that do play on each page are logged the same way, so a
+  page whose previews work can be compared with one whose previews are refused.
+
 ## What's in 3.10
 - **Download sizes**: every quality button in the share panel shows how big the download is, and so does the
   Save button ("Save 1080p video · 148 MB"). Plain files show the size the server reports. For streams the
