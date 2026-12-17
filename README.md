@@ -25,6 +25,13 @@ that play plain MP4 or HLS video in the browser.
 - **Settings** has the default quality, Wi-Fi only, captions, subtitles, file names, and **Show debug info** for
   reporting a site that doesn't work (no cookies or passwords in it).
 
+## What's in 3.10
+- **Download sizes**: every quality button in the share panel shows how big the download is, and so does the
+  Save button ("Save 1080p video · 148 MB"). Plain files show the size the server reports. For streams the
+  size is worked out from the stream's bit rate and length, so it is marked "~" (about). A size that can't be
+  known, such as a live stream or sound cut from a stream, isn't shown, rather than guessed. Photo posts show
+  the total of all photos, and "All files found" lists each file's size.
+
 ## What's in 3.9.2
 - **Player fixed**: the player crashed as soon as it opened (since 3.7). It now opens, and a new automated
   test opens every screen on each build so a crash like this can't ship again.

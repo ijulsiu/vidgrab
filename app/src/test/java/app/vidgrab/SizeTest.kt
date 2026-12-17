@@ -1,0 +1,142 @@
+package app.vidgrab
+
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Before
+import org.junit.Test
+import java.net.InetAddress
+import java.net.ServerSocket
+import kotlin.concurrent.thread
+
+class SizeTest {
+
+    @Test
+    fun sizeTextStaysShort() {
+        assertEquals("1 KB", MediaUtil.sizeText(200))
+        assertEquals("820 KB", MediaUtil.sizeText(820L * 1024))
+        assertEquals("4.2 MB", MediaUtil.sizeText((4.2 * 1048576).toLong()))
+        assertEquals("45 MB", MediaUtil.sizeText(45L * 1048576 + 1000))
+        assertEquals("1.3 GB", MediaUtil.sizeText((1.3 * 1073741824).toLong()))
+    }
+
+    @Test
+    fun bitrateTimesLength() {
+        // 2 Mbps for 60 s = 15,000,000 bytes.
+        assertEquals(15_000_000L, MediaUtil.sizeFromBitrate(2_000_000, 60.0))
+        assertNull(MediaUtil.sizeFromBitrate(0, 60.0))
+        assertNull(MediaUtil.sizeFromBitrate(2_000_000, 0.0))
+    }
+
+    @Test
+    fun playlistSizeExactFromRangesOrScaledFromFirstPart() {
+        val ranged = HlsParser.parse("""
+            #EXTM3U
+            #EXTINF:4.0,
+            #EXT-X-BYTERANGE:1000@0
+            v.mp4
+            #EXTINF:4.0,
+            #EXT-X-BYTERANGE:3000
+            v.mp4
+            #EXT-X-ENDLIST
+        """.trimIndent(), "https://h.test/a/i.m3u8") as Playlist.Media
+        assertEquals(4000L to false, MediaUtil.playlistSize(ranged, null))
+
+        val parts = HlsParser.parse("""
+            #EXTM3U
+            #EXTINF:5.0,
+            a.ts
+            #EXTINF:5.0,
+            b.ts
+            #EXTINF:2.0,
+            c.ts
+            #EXT-X-ENDLIST
+        """.trimIndent(), "https://h.test/a/i.m3u8") as Playlist.Media
+        assertEquals(12.0, MediaUtil.duration(parts)!!, 0.001)
+        assertEquals(2400L to true, MediaUtil.playlistSize(parts, 1000))
+        assertNull(MediaUtil.playlistSize(parts, null))
+
+        val live = HlsParser.parse("#EXTM3U\n#EXTINF:5.0,\na.ts\n", "https://h.test/i.m3u8") as Playlist.Media
+        assertNull(MediaUtil.duration(live))
+        assertNull(MediaUtil.playlistSize(live, 1000))
+    }
+
+    @Test
+    fun dashSizeAddsTheSoundAndSkipsLive() {
+        fun rep(kind: String, bw: Long, h: Int = 0) = DashRep("r$bw", kind, if (kind == "video") "video/mp4" else "audio/mp4", "", bw, 0, h, null, null, emptyList())
+        val v = rep("video", 1_872_000, 720)
+        val a = rep("audio", 128_000)
+        val m = DashManifest(listOf(v, a), protectedOnly = false, live = false, durationSec = 100.0)
+        assertEquals(25_000_000L, m.sizeOf(v))
+        assertEquals(1_600_000L, m.sizeOf(null))
+        assertNull(m.copy(live = true).sizeOf(v))
+        assertNull(m.copy(durationSec = 0.0).sizeOf(v))
+    }
+
+    @Test
+    fun dashParserKeepsTheLength() {
+        val xml = """
+            <MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT1M30S">
+              <Period><AdaptationSet mimeType="video/mp4">
+                <Representation id="v" bandwidth="800000" height="480"><BaseURL>v.mp4</BaseURL></Representation>
+              </AdaptationSet></Period>
+            </MPD>
+        """.trimIndent()
+        assertEquals(90.0, DashParser.parse(xml, "https://h.test/m.mpd").durationSec, 0.001)
+    }
+
+    private lateinit var server: ServerSocket
+    private lateinit var base: String
+    private val body = ByteArray(5000) { it.toByte() }
+
+    /** A tiny HTTP/1.0 server: /ranged honors Range, /plain ignores it, /chunked sends no length, anything else is 404. */
+    @Before
+    fun start() {
+        server = ServerSocket(0, 50, InetAddress.getLoopbackAddress())
+        base = "http://127.0.0.1:${server.localPort}"
+        thread(isDaemon = true) {
+            while (!server.isClosed) {
+                val sock = runCatching { server.accept() }.getOrNull() ?: break
+                thread(isDaemon = true) {
+                    sock.use { s ->
+                        val lines = s.getInputStream().bufferedReader().let { r -> generateSequence { r.readLine() }.takeWhile { it.isNotEmpty() }.toList() }
+                        val path = lines.first().split(' ')[1]
+                        val range = lines.firstOrNull { it.startsWith("Range:", true) }?.substringAfter(':')?.trim()
+                        val out = s.getOutputStream()
+                        fun send(head: String, data: ByteArray) { out.write((head + "\r\n\r\n").toByteArray()); out.write(data); out.flush() }
+                        when {
+                            path == "/ranged" && range != null -> {
+                                val (from, to) = range.removePrefix("bytes=").split('-').map { it.toInt() }
+                                val end = minOf(to, body.size - 1)
+                                send("HTTP/1.0 206 Partial Content\r\nContent-Range: bytes $from-$end/${body.size}\r\nContent-Length: ${end - from + 1}",
+                                    body.copyOfRange(from, end + 1))
+                            }
+                            path == "/ranged" || path == "/plain" -> send("HTTP/1.0 200 OK\r\nContent-Length: ${body.size}", body)
+                            path == "/chunked" -> send("HTTP/1.0 200 OK", body)
+                            else -> send("HTTP/1.0 404 Not Found\r\nContent-Length: 0", ByteArray(0))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @After
+    fun stop() = server.close()
+
+    @Test
+    fun readsSizeFromServerReplies() {
+        val http = Http(emptyMap())
+        assertEquals(5000L, http.size("$base/ranged"))
+        assertEquals(5000L, http.size("$base/plain"))
+        assertNull(http.size("$base/chunked"))
+        assertNull(http.size("$base/missing"))
+
+        val head = http.headWithSize("$base/ranged", 1024)
+        assertEquals(1024, head.bytes.size)
+        assertEquals(5000L, head.size)
+        val plain = http.headWithSize("$base/plain", 1024)
+        assertEquals(1024, plain.bytes.size)
+        assertEquals(5000L, plain.size)
+    }
+}

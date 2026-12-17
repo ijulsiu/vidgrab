@@ -161,6 +161,38 @@ object MediaUtil {
     /** URL without query or fragment, for matching the same playlist fetched with different tokens. */
     fun stripQuery(url: String) = url.substringBefore('#').substringBefore('?')
 
+    /** "820 KB", "4.2 MB", "45 MB", "1.3 GB": short enough for a quality chip. */
+    fun sizeText(bytes: Long): String {
+        val kb = bytes / 1024.0
+        val mb = kb / 1024.0
+        val gb = mb / 1024.0
+        return when {
+            mb < 1 -> "${maxOf(1, Math.round(kb))} KB"
+            mb < 10 -> String.format(java.util.Locale.US, "%.1f MB", mb)
+            gb < 1 -> "${Math.round(mb)} MB"
+            else -> String.format(java.util.Locale.US, "%.1f GB", gb)
+        }
+    }
+
+    /** A stream's size from its bit rate and length, or null when either is unknown. */
+    fun sizeFromBitrate(bitsPerSecond: Long, seconds: Double): Long? =
+        if (bitsPerSecond > 0 && seconds > 0) (bitsPerSecond * seconds / 8).toLong() else null
+
+    /** Length of a playlist in seconds; null while it is still live (no end yet). */
+    fun duration(pl: Playlist.Media): Double? = pl.segments.sumOf { it.duration }.takeIf { pl.ended && it > 0 }
+
+    /**
+     * Size of a single-quality playlist: exact when its parts are byte ranges of one file,
+     * otherwise scaled up from the first part ([firstPartBytes]).
+     */
+    fun playlistSize(pl: Playlist.Media, firstPartBytes: Long?): Pair<Long, Boolean>? {
+        val total = duration(pl) ?: return null
+        if (pl.segments.all { it.byteRange != null }) return pl.segments.sumOf { it.byteRange!!.length } to false
+        val first = pl.segments.first()
+        if (firstPartBytes == null || firstPartBytes <= 0 || first.duration <= 0) return null
+        return (firstPartBytes * total / first.duration).toLong() to true
+    }
+
     /**
      * The folder a media URL sits in. Sites like Reddit keep a video's HLS playlist, DASH manifest
      * and per-quality files side by side (v.redd.it/<id>/...), so one folder = one video.
@@ -240,8 +272,25 @@ object Mp4Probe {
             ((b[o + 2].toInt() and 0xFF) shl 8) or (b[o + 3].toInt() and 0xFF)
 }
 
+/** Whole-file size from a reply: the total in Content-Range for a range request, else Content-Length of a full reply. */
+fun Http.Response.totalSize(): Long? {
+    conn.getHeaderField("Content-Range")?.substringAfterLast('/')?.trim()?.toLongOrNull()?.let { return it.takeIf { n -> n > 0 } }
+    return if (conn.responseCode == 200) conn.contentLengthLong.takeIf { it > 0 } else null
+}
+
+/** Size of the file at [url], asking for one byte so nothing big is downloaded. Null if the server doesn't say. */
+fun Http.size(url: String): Long? = runCatching {
+    val r = open(url, ByteRange(1, 0))
+    try { r.totalSize() } finally { r.close() }
+}.getOrNull()
+
+/** The first bytes of a file, plus its whole size when the server tells it. */
+class Head(val bytes: ByteArray, val size: Long?)
+
 /** Reads the first [max] bytes of a URL (asks for a byte range, stops early if ignored). */
-fun Http.head(url: String, max: Int): ByteArray {
+fun Http.head(url: String, max: Int): ByteArray = headWithSize(url, max).bytes
+
+fun Http.headWithSize(url: String, max: Int): Head {
     val r = open(url, ByteRange(max.toLong(), 0))
     try {
         val out = ByteArrayOutputStream()
@@ -252,7 +301,7 @@ fun Http.head(url: String, max: Int): ByteArray {
             if (n < 0) break
             out.write(buf, 0, n)
         }
-        return out.toByteArray()
+        return Head(out.toByteArray(), r.totalSize())
     } finally {
         r.close()
     }

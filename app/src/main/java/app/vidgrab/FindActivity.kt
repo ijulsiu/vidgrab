@@ -80,10 +80,24 @@ class FindActivity : Activity() {
         @Volatile var problem: String? = null
         /** True once the probe or playlist read has finished, whatever it found. */
         @Volatile var ready = false
+        /** Plain files: the whole file's size, when the server says it. */
+        @Volatile var size: Long? = null
+        /** HLS: the video's length in seconds, read from one quality's playlist. */
+        @Volatile var durationSec: Double? = null
+        /** Single-quality HLS: its size, and whether that is an estimate. */
+        @Volatile var streamSize: Pair<Long, Boolean>? = null
     }
 
     /** One quality button under the video. */
-    private class Choice(val label: String, val height: Int, val sound: Boolean, val photo: Boolean = false, val run: (done: () -> Unit) -> Unit)
+    private class Choice(
+        val label: String, val height: Int, val sound: Boolean, val photo: Boolean = false,
+        /** Bytes the download will take, or null when the source doesn't tell. */
+        val size: Long? = null, val estimate: Boolean = false,
+        val run: (done: () -> Unit) -> Unit,
+    ) {
+        /** "45 MB", or "~45 MB" when worked out from the stream's bit rate. */
+        val sizeText: String? get() = size?.let { (if (estimate) "~" else "") + MediaUtil.sizeText(it) }
+    }
 
     /** Quality playlists listed by a main playlist we already show: hidden as duplicates. */
     private val coveredStreams: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
@@ -108,6 +122,9 @@ class FindActivity : Activity() {
     @Volatile private var blockedAds = 0
     /** Pictures in a photo post (carousel), in order. */
     private val photos = LinkedHashSet<String>()
+    /** Size of each photo, filled in as the servers answer. */
+    private val photoSizes = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val photoSizeAsked = HashSet<String>()
     private var photoScans = 0
 
     private val refreshTask = Runnable { refresh() }
@@ -522,6 +539,12 @@ class FindActivity : Activity() {
                     dupes.forEach { d -> d.row?.let { foundList.removeView(it) } }
                     updateLabel(c)
                 }
+                // Every quality is the same length: read the lightest one's playlist to learn it.
+                pl.variants.minByOrNull { it.bandwidth }?.let { v ->
+                    val media = runCatching { Http(headersFor(c)).text(v.uri).let { (t, u) -> HlsParser.parse(t, u) } }.getOrNull()
+                    c.durationSec = (media as? Playlist.Media)?.let { MediaUtil.duration(it) }
+                    if (c.durationSec != null) main.post { scheduleRefresh() }
+                }
             }
             is Playlist.Media -> {
                 c.ready = true
@@ -531,6 +554,11 @@ class FindActivity : Activity() {
                 } else {
                     c.streamInfo = "single quality"
                     main.post { updateLabel(c) }
+                    if (pl.ended && pl.segments.isNotEmpty()) {
+                        val first = if (pl.segments.all { it.byteRange != null }) null else Http(headersFor(c)).size(pl.segments.first().uri)
+                        c.streamSize = MediaUtil.playlistSize(pl, first)
+                        if (c.streamSize != null) main.post { updateLabel(c) }
+                    }
                 }
             }
         }
@@ -555,23 +583,29 @@ class FindActivity : Activity() {
     /** Reads the start of a file to learn its resolution and whether it holds video, sound, or both. */
     private fun probe(c: Candidate): Mp4Probe.Tracks? {
         c.tracks?.let { return it }
-        val t = runCatching { Mp4Probe.tracks(Http(headersFor(c)).head(c.url, 128 * 1024)) }
+        val head = runCatching { Http(headersFor(c)).headWithSize(c.url, 128 * 1024) }
             .onFailure { DebugLog.log("Probe failed ${DebugLog.clean(c.url)}: ${it.message}") }.getOrNull()
+        val t = head?.let { h -> runCatching { Mp4Probe.tracks(h.bytes) }.getOrNull() }
+        c.size = head?.size
         c.tracks = t
         c.ready = true
         return t
     }
 
     private fun describe(c: Candidate): String {
-        if (c.kind == Kind.HLS) return c.streamInfo?.let { "Stream, $it" } ?: "Stream (HLS)"
+        if (c.kind == Kind.HLS) {
+            val size = c.streamSize?.let { (n, est) -> ", " + (if (est) "~" else "") + MediaUtil.sizeText(n) }.orEmpty()
+            return c.streamInfo?.let { "Stream, $it$size" } ?: "Stream (HLS)"
+        }
         if (c.kind == Kind.DASH) return "Stream (DASH)"
         val t = c.tracks
+        val size = c.size?.let { ", " + MediaUtil.sizeText(it) }.orEmpty()
         return when {
-            t == null || !t.known -> "Video file"
-            t.audioOnly -> "Sound only"
+            t == null || !t.known -> "Video file$size"
+            t.audioOnly -> "Sound only$size"
             else -> {
                 val q = if (t.height > 0) "${t.height}p, " else ""
-                q + if (t.videoOnly) "picture only (sound gets added)" else "picture and sound"
+                q + (if (t.videoOnly) "picture only (sound gets added)" else "picture and sound") + size
             }
         }
     }
@@ -664,7 +698,10 @@ class FindActivity : Activity() {
         }
         if (photos.isNotEmpty()) {
             val n = photos.size
-            built += Choice(if (n == 1) "Photo" else "$n photos", 0, false, photo = true) { d -> savePhotos(d) }
+            askPhotoSizes()
+            val sizes = photos.map { photoSizes[it] }
+            val total = if (sizes.all { it != null }) sizes.sumOf { it!! } else null
+            built += Choice(if (n == 1) "Photo" else "$n photos", 0, false, photo = true, size = total) { d -> savePhotos(d) }
         }
         if (built.isEmpty()) {
             setStatus(waitText ?: "Reading the available qualities")
@@ -672,7 +709,7 @@ class FindActivity : Activity() {
             save.isEnabled = false
             return
         }
-        if (built.map { it.label } != choiceList.map { it.label }) {
+        if (built.map { it.label to it.sizeText } != choiceList.map { it.label to it.sizeText }) {
             val keep = choiceList.getOrNull(picked)?.label?.takeUnless { it.endsWith("photos") }
             choiceList = built
             val video = built.filter { !it.sound && !it.photo }
@@ -691,13 +728,15 @@ class FindActivity : Activity() {
             Kind.HLS -> {
                 val pl = c.master
                 if (pl == null) {
-                    out += Choice("Original", 0, false) { d -> enqueueHls(c, null, null, false, d) }
+                    val (size, est) = c.streamSize ?: (null to false)
+                    out += Choice("Original", 0, false, size = size, estimate = est) { d -> enqueueHls(c, null, null, false, d) }
                     out += Choice("Sound only", 0, true) { d -> enqueueHls(c, null, null, true, d) }
                 } else {
                     val vs = pl.variants.sortedWith(compareByDescending<Variant> { it.pixels }.thenByDescending { it.bandwidth })
                     Ui.firstOfEachHeight(vs.map { it.height }).forEach { i ->
                         val v = vs[i]
-                        out += Choice(Ui.quality(v.height), v.height, false) { d -> enqueueHls(c, pl, v, false, d) }
+                        val size = c.durationSec?.let { MediaUtil.sizeFromBitrate(v.bandwidth, it) }
+                        out += Choice(Ui.quality(v.height), v.height, false, size = size, estimate = true) { d -> enqueueHls(c, pl, v, false, d) }
                     }
                     // The smallest stream carries the same sound.
                     out += Choice("Sound only", 0, true) { d -> enqueueHls(c, pl, vs.last(), true, d) }
@@ -707,37 +746,73 @@ class FindActivity : Activity() {
                 val m = c.dash ?: return out
                 Ui.firstOfEachHeight(m.videos.map { it.height }).forEach { i ->
                     val v = m.videos[i]
-                    out += Choice(Ui.quality(v.height), v.height, false) { d -> enqueueDash(c, m, v, false, d) }
+                    out += Choice(Ui.quality(v.height), v.height, false, size = m.sizeOf(v), estimate = true) { d -> enqueueDash(c, m, v, false, d) }
                 }
-                if (m.audios.isNotEmpty()) out += Choice("Sound only", 0, true) { d -> enqueueDash(c, m, null, true, d) }
+                if (m.audios.isNotEmpty()) out += Choice("Sound only", 0, true, size = m.sizeOf(null), estimate = true) { d -> enqueueDash(c, m, null, true, d) }
             }
             Kind.FILE -> {
                 val videos = all.filter { it.kind == Kind.FILE && it.tracks?.audioOnly != true }
                 Ui.firstOfEachHeight(videos.map { it.tracks?.height ?: 0 }).forEach { i ->
                     val v = videos[i]
                     val h = v.tracks?.height ?: 0
-                    out += Choice(Ui.quality(h), h, false) { d -> downloadFile(v, headersFor(v), false, d) }
+                    // A picture-only file is saved with its sound file, so both count.
+                    val partner = if (v.tracks?.videoOnly == true) knownAudioPartner(v, all) else null
+                    val size = if (partner == null) v.size else v.size?.let { a -> partner.size?.let { a + it } }
+                    out += Choice(Ui.quality(h), h, false, size = size) { d -> downloadFile(v, headersFor(v), false, d) }
                 }
                 val hasSound = all.any { it.kind == Kind.FILE && it.tracks?.audioOnly == true } || c.tracks?.videoOnly != true
-                if (hasSound) out += Choice("Sound only", 0, true) { d -> downloadFile(c, headersFor(c), true, d) }
+                // Only a separate sound file has a known size; sound cut out of a video file is smaller than the file.
+                val soundFile = if (c.tracks?.audioOnly == true) c else if (c.tracks?.videoOnly == true) knownAudioPartner(c, all) else null
+                if (hasSound) out += Choice("Sound only", 0, true, size = soundFile?.size) { d -> downloadFile(c, headersFor(c), true, d) }
             }
         }
         return out
     }
 
+    /** The sound file that goes with [video], among files already probed (no network: this runs on the main thread). */
+    private fun knownAudioPartner(video: Candidate, all: List<Candidate>): Candidate? {
+        val service = Uri.parse(video.url).host?.let { MediaUtil.serviceOf(it) }
+        return all.firstOrNull {
+            it !== video && it.kind == Kind.FILE && it.tracks?.audioOnly == true &&
+                Uri.parse(it.url).host?.let { h -> MediaUtil.serviceOf(h) } == service
+        }
+    }
+
+    /** Asks each photo's server for its size once; the choice shows the total when all have answered. */
+    private fun askPhotoSizes() {
+        val todo = photos.filter { photoSizeAsked.add(it) }
+        if (todo.isEmpty()) return
+        io.execute {
+            for (url in todo) {
+                val h = mapOf("User-Agent" to userAgent, "Referer" to pageUrl) +
+                    (CookieManager.getInstance().getCookie(url)?.takeIf { it.isNotBlank() }?.let { mapOf("Cookie" to it) } ?: emptyMap())
+                Http(h).size(url)?.let { photoSizes[url] = it }
+            }
+            main.post { scheduleRefresh() }
+        }
+    }
+
     private fun drawChoices() {
         choices.removeAllViews()
+        choices.isBaselineAligned = false
         // One option needs no picker: the button says what it saves.
         choicesScroll.visibility = if (choiceList.size > 1) View.VISIBLE else View.GONE
         choiceList.forEachIndexed { i, ch ->
             choices.addView(TextView(this).apply {
                 val on = i == picked
-                text = if (on) "✓ ${ch.label}" else ch.label
+                val head = if (on) "✓ ${ch.label}" else ch.label
+                val size = ch.sizeText
+                text = if (size == null) head else android.text.SpannableStringBuilder(head).apply {
+                    append("\n")
+                    val from = length
+                    append(size)
+                    setSpan(android.text.style.RelativeSizeSpan(0.8f), from, length, 0)
+                }
                 isSelected = on
                 gravity = Gravity.CENTER
                 minHeight = dp(44)
                 minWidth = dp(64)
-                setPadding(dp(14), 0, dp(14), 0)
+                setPadding(dp(14), if (size == null) 0 else dp(6), dp(14), if (size == null) 0 else dp(6))
                 textSize = 15f
                 typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                 setTextColor(getColorStateList(R.color.chip_text))
@@ -745,21 +820,23 @@ class FindActivity : Activity() {
                 stateListAnimator = android.animation.AnimatorInflater.loadStateListAnimator(context, R.animator.press)
                 isClickable = true
                 isFocusable = true
-                contentDescription = ch.label + if (on) ", selected" else ""
+                contentDescription = ch.label + (size?.let { ", $it" } ?: "") + if (on) ", selected" else ""
                 setOnClickListener { picked = i; drawChoices() }
-                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                // Same height for every chip, whether or not it has a size line.
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.MATCH_PARENT)
                     .apply { marginEnd = dp(8) }
             })
         }
         val sound = choiceList.getOrNull(picked)?.sound == true
         val label = choiceList.getOrNull(picked)?.label.orEmpty()
         val photo = choiceList.getOrNull(picked)?.photo == true
+        val size = choiceList.getOrNull(picked)?.sizeText?.let { " · $it" }.orEmpty()
         save.text = when {
             photo -> if (photos.size == 1) "Save photo" else "Save ${photos.size} photos"
             sound -> "Save sound"
             Regex("""\d+p""").matches(label) -> "Save $label video"
             else -> "Save video"
-        }
+        } + size
     }
 
     private fun saveSelected() {

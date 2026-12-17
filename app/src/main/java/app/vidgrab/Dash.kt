@@ -40,7 +40,15 @@ data class DashRep(
     }
 }
 
-data class DashManifest(val reps: List<DashRep>, val protectedOnly: Boolean, val live: Boolean) {
+data class DashManifest(val reps: List<DashRep>, val protectedOnly: Boolean, val live: Boolean, val durationSec: Double = 0.0) {
+    /** Rough size of saving [video] (with its sound) or, with no video, the sound alone. Null if unknown. */
+    fun sizeOf(video: DashRep?): Long? {
+        if (live) return null
+        val sound = audioFor(video)
+        val bps = (video?.bandwidth ?: 0) + (sound?.bandwidth ?: 0)
+        return if (video == null && sound == null) null else MediaUtil.sizeFromBitrate(bps, durationSec)
+    }
+
     val videos get() = reps.filter { it.kind == "video" }.sortedWith(compareByDescending<DashRep> { it.height }.thenByDescending { it.bandwidth })
     val audios get() = reps.filter { it.kind == "audio" }.sortedByDescending { it.bandwidth }
     val texts get() = reps.filter { it.kind == "text" }
@@ -158,7 +166,7 @@ object DashParser {
             }
         }
         val protectedOnly = sawProtected && reps.none { it.kind == "video" }
-        return DashManifest(reps, protectedOnly, live)
+        return DashManifest(reps, protectedOnly, live, totalSeconds)
     }
 
     private fun segments(
