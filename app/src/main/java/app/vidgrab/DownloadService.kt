@@ -114,16 +114,18 @@ class DownloadService : Service() {
         val temps = mutableListOf<File>()
         fun tmp(prefix: String) = File(tmpDir, "${prefix}_${System.nanoTime()}").also { temps += it }
         var lastUpdate = 0L
-        fun progress(text: String, done: Long, total: Long) {
+        val speed = SpeedMeter()
+        fun progress(text: String, done: Long, total: Long, bytes: Long) {
             val now = SystemClock.elapsedRealtime()
+            speed.add(now, bytes)
             if (now - lastUpdate < 500 && done != total) return
             lastUpdate = now
             val pct = if (total > 0) (done * 100 / total).toInt().coerceIn(0, 100) else -1
-            val line = if (pct >= 0) "$text · $pct%" else text
+            val line = listOfNotNull(text, if (pct >= 0) "$pct%" else null, speed.text()).joinToString(" · ")
             nm.notify(FG_ID, progressNotification("$name\n$line", pct.coerceAtLeast(0), 100, pct < 0))
             DownloadStore.update(id, detail = line, percent = pct)
         }
-        val hlsProgress = { label: String -> HlsDownloader.Progress { d, t, b -> progress("$label${mb(b)} (part $d/$t)", d.toLong(), t.toLong()) } }
+        val hlsProgress = { label: String -> HlsDownloader.Progress { d, t, b -> progress("$label${mb(b)} (part $d/$t)", d.toLong(), t.toLong(), b) } }
 
         DebugLog.log("Job start: ${DebugLog.clean(spec.url)} audioOnly=${spec.audioOnly} dash=${spec.isDash} subs=${spec.subs.size}")
         try {
@@ -189,17 +191,17 @@ class DownloadService : Service() {
                         val ext = guessExt(spec.url, resp.contentType)
                         DebugLog.log("Direct file .$ext ${resp.length} bytes")
                         val part = partFile(id, "v")
-                        Fetch.toFile(http, spec.url, part, resp, input, { b, t -> progress(mb(b), b, t) }, isCancelled)
+                        Fetch.toFile(http, spec.url, part, resp, input, { b, t -> progress(mb(b), b, t, b) }, isCancelled)
                         DownloadStore.update(id, detail = "Saving…", percent = -1)
                         saved = copyToShared(name, part, ext, mimeFor(ext))
                     }
                     else -> {
                         // Separate sound file (Instagram/Facebook), or sound-only from a normal file.
                         video = partFile(id, "v")
-                        Fetch.toFile(http, spec.url, video, resp, input, { b, t -> progress("video ${mb(b)}", b, t) }, isCancelled)
+                        Fetch.toFile(http, spec.url, video, resp, input, { b, t -> progress("video ${mb(b)}", b, t, b) }, isCancelled)
                         spec.audioUrl?.let { au ->
                             audio = partFile(id, "a")
-                            Fetch.toFile(http, au, audio!!, null, null, { b, t -> progress("sound ${mb(b)}", b, t) }, isCancelled)
+                            Fetch.toFile(http, au, audio!!, null, null, { b, t -> progress("sound ${mb(b)}", b, t, b) }, isCancelled)
                         }
                         if (spec.audioOnly && audio != null) { video = null } // the sound file alone is enough
                     }

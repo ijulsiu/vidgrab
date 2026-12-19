@@ -25,6 +25,11 @@ that play plain MP4 or HLS video in the browser.
 - **Settings** has the default quality, Wi-Fi only, captions, subtitles, file names, and **Show debug info** for
   reporting a site that doesn't work (no cookies or passwords in it).
 
+## What's in 4.4.1
+- **Download speed**: the download notification and the library tile now show how fast the video is coming in,
+  e.g. "36.1 MB (part 9/16) · 56% · 2.4 MB/s". It's measured over the last few seconds, so it follows the
+  connection as it speeds up or slows down, and starts over when the sound file begins.
+
 ## What's in 4.4
 - **Select several videos in the library**: long-press a video, or tap **Select** beside "Clear list", then tap
   more videos to add them. The bar at the bottom deletes them from your phone, removes them from the list (the files

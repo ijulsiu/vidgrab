@@ -22,8 +22,8 @@ android {
         applicationId = "app.vidgrab"
         minSdk = 24
         targetSdk = 35
-        versionCode = 34
-        versionName = "4.4"
+        versionCode = 35
+        versionName = "4.4.1"
     }
 
     signingConfigs {
