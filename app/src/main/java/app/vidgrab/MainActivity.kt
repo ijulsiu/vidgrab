@@ -253,6 +253,7 @@ class MainActivity : Activity() {
                     items += "Copy caption" to { copyCaption(e.spec.caption) }
                     items += "Show caption" to { showCaption(e.spec.caption) }
                 }
+                if (FixFile.canFix(e)) items += "Fix for other players" to { fixFile(e, uri) }
                 if (!e.spec.photo) items += "Check file" to { checkFile(uri) }
                 items += "Delete video" to { delete(e, uri) }
                 items += "Remove from list" to { forget(e) }
@@ -294,6 +295,20 @@ class MainActivity : Activity() {
             val report = runCatching { FileCheck.run(this, uri) }.getOrElse { "File check failed: ${it.message}" }
             report.lines().filter { it.isNotBlank() }.forEach { DebugLog.log(it.trim()) }
             runOnUiThread { if (!isFinishing) showText("Check file", report.trim() + "\n\nThis is also in Settings > Debug info.", copy = true) }
+        }.start()
+    }
+
+    /** Hold a video > Fix for other players: see [FixFile]. */
+    private fun fixFile(e: DownloadStore.Entry, uri: Uri) {
+        toast("Rebuilding the file. A long video takes about a minute.")
+        Thread {
+            val msg = FixFile.run(this, e, uri)
+            runOnUiThread {
+                if (!isFinishing) {
+                    render()
+                    showText("Fix for other players", msg)
+                }
+            }
         }.start()
     }
 

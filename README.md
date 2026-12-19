@@ -25,6 +25,16 @@ that play plain MP4 or HLS video in the browser.
 - **Settings** has the default quality, Wi-Fi only, captions, subtitles, file names, and **Show debug info** for
   reporting a site that doesn't work (no cookies or passwords in it).
 
+## What's in 4.3
+- **Downloads play in other players**: videos that played in VidGrab but stalled in Google Photos, Google's video
+  player and Telegram (they showed the length but never started) are now saved in a standard MP4. VidGrab's player
+  uses Android's built-in engine, which forgave how Android's own muxer wrote these files; most other players use
+  Media3, which didn't. Downloads are now written with Media3's MP4 writer instead, with the video's index at the
+  start of the file so it can start playing straight away. Nothing is re-encoded: same frames, same sound, same
+  quality. This covers HLS (TS and fMP4), separate video and sound streams, and sound-only saves.
+- **Fix for other players**: for videos saved before 4.3, hold the video in the library > Fix for other players. It
+  rebuilds the file the same way and replaces the old one. Its watched mark and subtitles stay.
+
 ## What's in 4.2.2
 - **Check file reads the video's index**: for videos other players open (they show the length) but won't start,
   Check file now lists per track the keyframes, the picture reordering table, edit lists, where each track's data

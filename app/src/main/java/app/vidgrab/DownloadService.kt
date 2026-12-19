@@ -45,6 +45,8 @@ class DownloadService : Service() {
             partsDir(this).listFiles()?.forEach { f ->
                 val id = f.name.removePrefix("job_").substringBefore('_').toLongOrNull()
                 if (id != null && id !in keep) f.delete()
+                if (f.name.startsWith("rebuild_")) f.delete() // left by a stop mid-way; nothing is writing yet
+
             }
         } }.start()
         if (Build.VERSION.SDK_INT >= 26) {
@@ -387,8 +389,10 @@ class DownloadService : Service() {
 
     /** Turns the downloaded pieces into the friendliest file possible: MP4 (or WebM) with sound. */
     private fun finish(name: String, video: File, vType: Container, audio: File?, aType: Container): PendingFile {
-        val needsMux = audio != null || vType == Container.TS
+        val needsMux = audio != null || vType == Container.TS || (vType == Container.MP4 && isFragmented(video))
         if (needsMux) {
+            rebuild(name, "mp4", "video/mp4") { Mp4Rewriter.fromFiles(video, audio, it) }?.let { return it }
+            // WebM, or a stream Media3 can't read: Android's own muxer.
             var out: PendingFile? = null
             val inputs = listOfNotNull(video.absolutePath, audio?.absolutePath)
             val fmt = Remuxer.mux(inputs, { f ->
@@ -404,8 +408,38 @@ class DownloadService : Service() {
         return copyToShared(name, video, vType.ext, vType.mime)
     }
 
+    private fun isFragmented(f: File): Boolean =
+        runCatching { java.io.RandomAccessFile(f, "r").use { raf -> FastStart.boxes(raf).any { it.type == "moof" } } }.getOrDefault(false)
+
+    /**
+     * Builds the file with Media3's MP4 writer ([Mp4Rewriter]) in a private temporary file, then
+     * copies it to Download/VidGrab with its index first ([FastStart]). Null if that failed.
+     */
+    private fun rebuild(name: String, ext: String, mime: String, make: (File) -> Mp4Rewriter.Result): PendingFile? {
+        val tmp = File(partsDir(this), "rebuild_${System.nanoTime()}.$ext")
+        try {
+            val r = make(tmp)
+            val f = PendingFile.create(this, name, ext, mime)
+            try {
+                f.openStream().use { FastStart.copy(tmp, it) }
+            } catch (e: Exception) {
+                f.abort(); throw e
+            }
+            DebugLog.log("Saved as standard MP4: ${r.describe()}")
+            return f
+        } catch (e: Exception) {
+            DebugLog.log("Standard MP4 not possible (${e.javaClass.simpleName}: ${e.message}), using Android's muxer")
+        } catch (e: OutOfMemoryError) {
+            DebugLog.log("Standard MP4 not possible (out of memory), using Android's muxer")
+        } finally {
+            tmp.delete()
+        }
+        return null
+    }
+
     private fun finishAudio(name: String, video: File?, audio: File?, aType: Container): PendingFile {
         val src = audio ?: video ?: throw IOException("Nothing was downloaded")
+        rebuild(name, "m4a", "audio/mp4") { Mp4Rewriter.fromFiles(src, null, it, keepVideo = false) }?.let { return it }
         var out: PendingFile? = null
         val fmt = Remuxer.mux(listOf(src.absolutePath), { f ->
             val webm = f == MediaMuxer.OutputFormat.MUXER_OUTPUT_WEBM

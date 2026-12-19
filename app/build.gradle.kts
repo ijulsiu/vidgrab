@@ -22,8 +22,8 @@ android {
         applicationId = "app.vidgrab"
         minSdk = 24
         targetSdk = 35
-        versionCode = 31
-        versionName = "4.2.2"
+        versionCode = 32
+        versionName = "4.3"
     }
 
     signingConfigs {
@@ -73,6 +73,10 @@ dependencies {
     implementation("androidx.media3:media3-transformer:1.9.4")
     implementation("androidx.media3:media3-effect:1.9.4")
     implementation("androidx.media3:media3-common:1.9.4")
+    // Rebuilding downloads as MP4 (stream readers and the MP4 writer).
+    implementation("androidx.media3:media3-extractor:1.9.4")
+    implementation("androidx.media3:media3-muxer:1.9.4")
+    implementation("androidx.media3:media3-container:1.9.4")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303") // real JSON in local tests (Android's is a stub there)
     testImplementation("org.robolectric:robolectric:4.18.1")
