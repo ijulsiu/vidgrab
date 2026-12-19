@@ -25,6 +25,13 @@ that play plain MP4 or HLS video in the browser.
 - **Settings** has the default quality, Wi-Fi only, captions, subtitles, file names, and **Show debug info** for
   reporting a site that doesn't work (no cookies or passwords in it).
 
+## What's in 4.4
+- **Select several videos in the library**: long-press a video, or tap **Select** beside "Clear list", then tap
+  more videos to add them. The bar at the bottom deletes them from your phone, removes them from the list (the files
+  stay in Download/VidGrab), shares them together, or marks them watched or not watched (under ⋮). **Select all**
+  picks every finished, failed and paused item; downloads still running keep their own Pause and Cancel. Back or
+  **Done** ends the selection.
+
 ## What's in 4.3.1
 - **Video length on the Save panel**: each quality now shows the video's length beside its size, e.g. "~1.2 GB ·
   24:31". Sound only shows the length too. The length comes from the stream's playlist (HLS), its manifest (DASH) or

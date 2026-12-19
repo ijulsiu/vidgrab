@@ -207,11 +207,27 @@
             android:text="Saved" />
 
         <Button
+            android:id="@+id/select"
+            style="@style/Btn.Text"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Select" />
+
+        <Button
             android:id="@+id/clear"
             style="@style/Btn.Text"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="Clear list" />
+
+        <Button
+            android:id="@+id/select_done"
+            style="@style/Btn.Text"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Done"
+            android:textColor="@color/text"
+            android:visibility="gone" />
     </LinearLayout>
 
     <FrameLayout
@@ -275,6 +291,60 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="20dp"
                 android:text="Find a video in Browse" />
+        </LinearLayout>
+
+        <!-- While choosing videos: what to do with them. -->
+        <LinearLayout
+            android:id="@+id/select_bar"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom"
+            android:background="@drawable/select_bar_bg"
+            android:gravity="center_vertical"
+            android:paddingStart="8dp"
+            android:paddingTop="6dp"
+            android:paddingEnd="4dp"
+            android:paddingBottom="6dp"
+            android:visibility="gone">
+
+            <Button
+                android:id="@+id/sel_delete"
+                style="@style/Btn.Text"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Delete"
+                android:textColor="@color/sel_delete_text" />
+
+            <Button
+                android:id="@+id/sel_remove"
+                style="@style/Btn.Text"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1.6"
+                android:text="Remove from list"
+                android:textColor="@color/sel_text" />
+
+            <Button
+                android:id="@+id/sel_share"
+                style="@style/Btn.Text"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Share"
+                android:textColor="@color/sel_text" />
+
+            <Button
+                android:id="@+id/sel_more"
+                style="@style/Btn.Text"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:contentDescription="More for the selected videos"
+                android:paddingStart="0dp"
+                android:paddingEnd="0dp"
+                android:text="⋮"
+                android:textColor="@color/sel_text"
+                android:textSize="20sp" />
         </LinearLayout>
     </FrameLayout>
 </LinearLayout>

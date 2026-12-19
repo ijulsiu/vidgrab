@@ -40,6 +40,80 @@ class ScreenSmokeTest {
         assertFalse(a.isFinishing)
     }
 
+    @Test fun librarySelectsAndRemovesSeveral() {
+        DownloadStore.init(ctx)
+        DownloadStore.all().forEach { DownloadStore.remove(it.id) }
+        val ids = (1..3).map { n ->
+            val e = DownloadStore.add(JobSpec("https://example.test/$n.mp4", null, "Clip $n", "https://www.tiktok.com/@a/video/$n", emptyMap()))
+            DownloadStore.update(e.id, DownloadStore.DONE, "Saved", 100, savedUri = "content://media/external/video/media/$n", savedName = "Clip $n.mp4")
+            e.id
+        }
+        // Still downloading: can't be chosen.
+        DownloadStore.add(JobSpec("https://example.test/4.mp4", null, "Clip 4", "https://www.tiktok.com/@a/video/4", emptyMap()))
+
+        val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        val root = a.window.decorView
+        fun layout() {
+            org.robolectric.shadows.ShadowLooper.idleMainLooper()
+            root.measure(
+                android.view.View.MeasureSpec.makeMeasureSpec(1080, android.view.View.MeasureSpec.EXACTLY),
+                android.view.View.MeasureSpec.makeMeasureSpec(4000, android.view.View.MeasureSpec.EXACTLY),
+            )
+            root.layout(0, 0, 1080, 4000)
+        }
+        fun tiles(): Map<String, android.view.View> {
+            val out = LinkedHashMap<String, android.view.View>()
+            fun walk(v: android.view.View) {
+                if (v.id == R.id.frame && v.isShown) {
+                    val name = v.findViewById<android.widget.TextView>(R.id.name).text.toString()
+                    out[name] = v
+                }
+                if (v is android.view.ViewGroup) for (i in 0 until v.childCount) walk(v.getChildAt(i))
+            }
+            walk(root)
+            return out
+        }
+        fun title() = a.findViewById<android.widget.TextView>(R.id.saved_title).text.toString()
+        layout()
+        assertTrue(tiles().keys.toString(), tiles().keys.containsAll(listOf("Clip 1.mp4", "Clip 2.mp4", "Clip 3.mp4", "Clip 4")))
+
+        tiles().getValue("Clip 1.mp4").performLongClick()
+        layout()
+        org.junit.Assert.assertEquals("1 selected", title())
+        assertTrue(a.findViewById<android.view.View>(R.id.select_bar).isShown)
+        tiles().getValue("Clip 2.mp4").performClick()
+        tiles().getValue("Clip 4").performClick() // downloading: stays out
+        layout()
+        org.junit.Assert.assertEquals("2 selected", title())
+        assertTrue(tiles().getValue("Clip 2.mp4").isActivated)
+
+        a.findViewById<android.view.View>(R.id.select).performClick() // Select all
+        layout()
+        org.junit.Assert.assertEquals("3 selected", title())
+        tiles().getValue("Clip 3.mp4").performClick()
+        layout()
+        org.junit.Assert.assertEquals("2 selected", title())
+
+        a.findViewById<android.view.View>(R.id.sel_remove).performClick()
+        layout()
+        val left = DownloadStore.all().map { it.spec.title }
+        org.junit.Assert.assertEquals(listOf("Clip 3", "Clip 4").sorted(), left.sorted())
+        assertFalse(a.findViewById<android.view.View>(R.id.select_bar).isShown)
+        assertTrue(title().startsWith("Saved"))
+        assertFalse(ids.isEmpty())
+    }
+
+    @Test fun backLeavesSelection() {
+        savedVideo()
+        val a = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        a.findViewById<android.view.View>(R.id.select).performClick()
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        assertTrue(a.findViewById<android.view.View>(R.id.select_bar).visibility == android.view.View.VISIBLE)
+        @Suppress("DEPRECATION") a.onBackPressed()
+        assertTrue(a.findViewById<android.view.View>(R.id.select_bar).visibility == android.view.View.GONE)
+        assertFalse(a.isFinishing)
+    }
+
     @Test fun settingsOpens() {
         assertFalse(Robolectric.buildActivity(SettingsActivity::class.java).setup().get().isFinishing)
     }

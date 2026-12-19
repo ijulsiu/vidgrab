@@ -46,6 +46,10 @@ class MainActivity : Activity() {
     private val main = Handler(Looper.getMainLooper())
     private val listener: () -> Unit = { render() }
 
+    /** Choosing videos for Delete / Remove from list / Share: on while [selecting]. */
+    private var selecting = false
+    private val selected = LinkedHashSet<Long>()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Prefs.init(this)
@@ -80,6 +84,14 @@ class MainActivity : Activity() {
                 }
                 .setNegativeButton("Cancel", null).show()
         }
+        findViewById<Button>(R.id.select).setOnClickListener {
+            if (selecting) selectAll() else startSelecting(null)
+        }
+        findViewById<Button>(R.id.select_done).setOnClickListener { stopSelecting() }
+        findViewById<Button>(R.id.sel_delete).setOnClickListener { deleteSelected() }
+        findViewById<Button>(R.id.sel_remove).setOnClickListener { removeSelected() }
+        findViewById<Button>(R.id.sel_share).setOnClickListener { shareSelected() }
+        findViewById<Button>(R.id.sel_more).setOnClickListener { moreForSelected() }
         findViewById<Button>(R.id.clip_dismiss).setOnClickListener { hideClip() }
         findViewById<Button>(R.id.clip_save).setOnClickListener { clipLink?.let { open(it) }; hideClip() }
         askPermissions()
@@ -179,12 +191,169 @@ class MainActivity : Activity() {
         empty.visibility = if (none) View.VISIBLE else View.GONE
         grid.visibility = if (none) View.GONE else View.VISIBLE
         findViewById<View>(R.id.list_header).visibility = if (none) View.GONE else View.VISIBLE
-        // "Saved 12": the count dimmer than the word.
-        val n = adapter.items.size.toString()
-        findViewById<TextView>(R.id.saved_title).text = android.text.SpannableString("Saved  $n").apply {
-            setSpan(android.text.style.ForegroundColorSpan(getColor(R.color.text_dim)), length - n.length, length, 0)
+        // Chosen videos that are gone (deleted elsewhere) or started downloading again drop out.
+        val pickable = adapter.items.filter { canSelect(it) }.map { it.id }.toSet()
+        selected.retainAll(pickable)
+        if (selecting && pickable.isEmpty()) selecting = false
+        updateSelectionBar()
+    }
+
+    /** Header and bottom bar: "Saved 12" with Select and Clear list, or "3 selected" with Select all and Done. */
+    private fun updateSelectionBar() {
+        val title = findViewById<TextView>(R.id.saved_title)
+        val select = findViewById<Button>(R.id.select)
+        val pickable = adapter.items.count { canSelect(it) }
+        if (selecting) {
+            title.text = if (selected.isEmpty()) "Choose videos" else "${selected.size} selected"
+            select.text = "Select all"
+            select.visibility = if (selected.size < pickable) View.VISIBLE else View.GONE
+            clear.visibility = View.GONE
+        } else {
+            // "Saved 12": the count dimmer than the word.
+            val n = adapter.items.size.toString()
+            title.text = android.text.SpannableString("Saved  $n").apply {
+                setSpan(android.text.style.ForegroundColorSpan(getColor(R.color.text_dim)), length - n.length, length, 0)
+            }
+            select.text = "Select"
+            select.visibility = if (pickable > 0) View.VISIBLE else View.GONE
+            clear.visibility = if (adapter.items.any { !it.active }) View.VISIBLE else View.GONE
         }
-        clear.visibility = if (adapter.items.any { !it.active }) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.select_done).visibility = if (selecting) View.VISIBLE else View.GONE
+        val bar = findViewById<View>(R.id.select_bar)
+        bar.visibility = if (selecting) View.VISIBLE else View.GONE
+        val chosen = chosenEntries()
+        findViewById<Button>(R.id.sel_delete).isEnabled = chosen.isNotEmpty()
+        findViewById<Button>(R.id.sel_remove).isEnabled = chosen.isNotEmpty()
+        findViewById<Button>(R.id.sel_share).isEnabled = chosen.any { it.status == DownloadStore.DONE && savedUri(it) != null }
+        findViewById<Button>(R.id.sel_more).isEnabled = chosen.any { it.status == DownloadStore.DONE && !it.spec.photo }
+        // Room under the last row so the bar doesn't cover it.
+        grid.setPadding(grid.paddingLeft, grid.paddingTop, grid.paddingRight, dp(if (selecting) 88 else 24))
+    }
+
+    /* ------------------------------ selection ------------------------------ */
+
+    /** Downloads still running or waiting keep their own Pause and Cancel. */
+    private fun canSelect(e: DownloadStore.Entry) = !e.active
+
+    private fun chosenEntries(): List<DownloadStore.Entry> = adapter.items.filter { it.id in selected }
+
+    private fun startSelecting(first: DownloadStore.Entry?) {
+        selecting = true
+        if (first != null && canSelect(first)) selected += first.id
+        adapter.notifyDataSetChanged()
+        updateSelectionBar()
+    }
+
+    private fun stopSelecting() {
+        selecting = false
+        selected.clear()
+        adapter.notifyDataSetChanged()
+        updateSelectionBar()
+    }
+
+    private fun toggle(e: DownloadStore.Entry) {
+        if (!canSelect(e)) {
+            toast("Downloads in progress can't be selected. Pause or cancel them first.")
+            return
+        }
+        if (!selected.remove(e.id)) selected += e.id
+        adapter.notifyDataSetChanged()
+        updateSelectionBar()
+    }
+
+    private fun selectAll() {
+        adapter.items.filter { canSelect(it) }.forEach { selected += it.id }
+        adapter.notifyDataSetChanged()
+        updateSelectionBar()
+    }
+
+    /** "video", "photo post" or "item", by what's chosen. */
+    private fun noun(list: List<DownloadStore.Entry>, n: Int = list.size): String {
+        val word = when {
+            list.all { !it.spec.photo } -> "video"
+            list.all { it.spec.photo } -> "photo post"
+            else -> "item"
+        }
+        return if (n == 1) "1 $word" else "$n ${word}s"
+    }
+
+    private fun deleteSelected() {
+        val chosen = chosenEntries()
+        if (chosen.isEmpty()) return
+        val withFile = chosen.filter { it.status == DownloadStore.DONE && savedUri(it) != null }
+        val unfinished = chosen.size - withFile.size
+        val msg = buildString {
+            if (withFile.isNotEmpty()) append("${noun(withFile)} will be deleted from your phone.")
+            if (unfinished > 0) {
+                if (isNotEmpty()) append("\n\n")
+                append(if (unfinished == 1) "1 unfinished download is removed from the list." else "$unfinished unfinished downloads are removed from the list.")
+            }
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Delete ${noun(chosen)}?")
+            .setMessage(msg)
+            .setPositiveButton("Delete") { _, _ ->
+                stopSelecting()
+                io.execute {
+                    var failed = 0
+                    for (e in withFile) {
+                        val ok = runCatching { contentResolver.delete(savedUri(e)!!, null, null) > 0 }.getOrDefault(false)
+                        if (!ok) failed++
+                    }
+                    main.post {
+                        chosen.forEach { forget(it) }
+                        toast(
+                            if (failed == 0) "Deleted ${noun(chosen)}"
+                            else "Deleted ${withFile.size - failed} of ${withFile.size}. $failed couldn't be deleted (they may be from an earlier install): delete them in your gallery."
+                        )
+                    }
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun removeSelected() {
+        val chosen = chosenEntries()
+        if (chosen.isEmpty()) return
+        stopSelecting()
+        chosen.forEach { forget(it) }
+        toast("Removed ${noun(chosen)} from the list. Saved files stay in Download/VidGrab.")
+    }
+
+    private fun shareSelected() {
+        val files = chosenEntries().filter { it.status == DownloadStore.DONE }.mapNotNull { e -> savedUri(e)?.let { forOtherApps(it) } }
+        if (files.isEmpty()) return
+        val types = files.map { contentResolver.getType(it) ?: "*/*" }.toSet()
+        val type = types.singleOrNull() ?: if (types.all { it.startsWith("video/") }) "video/*" else "*/*"
+        val send = if (files.size == 1) {
+            Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, files[0])
+        } else {
+            Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(files))
+        }
+        send.setType(type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        // The receiving app is allowed to read every file, not just the first.
+        send.clipData = ClipData.newRawUri(null, files[0]).apply { files.drop(1).forEach { addItem(ClipData.Item(it)) } }
+        startActivity(Intent.createChooser(send, if (files.size == 1) "Share video" else "Share ${files.size} files"))
+    }
+
+    private fun moreForSelected() {
+        val videos = chosenEntries().filter { it.status == DownloadStore.DONE && !it.spec.photo }
+        if (videos.isEmpty()) return
+        val items = arrayOf("Mark as watched", "Mark as not watched")
+        AlertDialog.Builder(this)
+            .setTitle(noun(videos))
+            .setItems(items) { _, i ->
+                videos.forEach { Watch.setWatched(it.id, i == 0) }
+                stopSelecting()
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    @Deprecated("Back closes selection first")
+    override fun onBackPressed() {
+        if (selecting) stopSelecting() else @Suppress("DEPRECATION") super.onBackPressed()
     }
 
     /* ------------------------------ link box ------------------------------- */
@@ -377,6 +546,7 @@ class MainActivity : Activity() {
         val name: TextView = v.findViewById(R.id.name)
         val meta: TextView = v.findViewById(R.id.meta)
         val more: Button = v.findViewById(R.id.more)
+        val check: TextView = v.findViewById(R.id.check)
         var id = 0L
     }
 
@@ -451,7 +621,24 @@ class MainActivity : Activity() {
             else -> "$title, ${h.meta.text}"
         }
         h.more.contentDescription = "Options for $title"
-        h.frame.setOnClickListener { tap(e) }
+        val chosen = e.id in selected
+        h.frame.isActivated = selecting && chosen
+        h.check.visibility = if (selecting && canSelect(e)) View.VISIBLE else View.GONE
+        h.check.setBackgroundResource(if (chosen) R.drawable.check_on else R.drawable.check_off)
+        h.check.text = if (chosen) "✓" else ""
+        h.more.visibility = if (selecting) View.INVISIBLE else View.VISIBLE
+        if (selecting) {
+            h.frame.contentDescription = "$title, " + when {
+                !canSelect(e) -> "downloading, can't be selected"
+                chosen -> "selected"
+                else -> "not selected"
+            }
+        }
+        h.frame.setOnClickListener { if (selecting) toggle(e) else tap(e) }
+        h.frame.setOnLongClickListener {
+            if (selecting) toggle(e) else if (canSelect(e)) startSelecting(e) else options(e)
+            true
+        }
         h.more.setOnClickListener { options(e) }
 
         // The red line: fills while the video downloads.
@@ -484,7 +671,7 @@ class MainActivity : Activity() {
             if (e.status == DownloadStore.DONE || !e.spec.thumb.isNullOrBlank()) loadThumb(h, e)
         }
         h.duration.visibility = View.GONE
-        if (e.status == DownloadStore.DONE) loadDuration(h, e)
+        if (e.status == DownloadStore.DONE && !selecting) loadDuration(h, e)
     }
 
     private val loading = HashSet<Long>()
@@ -508,7 +695,7 @@ class MainActivity : Activity() {
         io.execute {
             val ms = Thumbs.duration(this, e)
             main.post {
-                if (ms != null && h.id == e.id) {
+                if (ms != null && h.id == e.id && !selecting) {
                     h.duration.text = Ui.duration(ms)
                     h.duration.visibility = View.VISIBLE
                 }
