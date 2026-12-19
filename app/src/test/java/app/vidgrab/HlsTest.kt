@@ -231,6 +231,20 @@ class MediaUtilTest {
         assertTrue(both.video && both.audio)
         assertTrue(!Mp4Probe.tracks(ftyp).known)
     }
+
+    @Test
+    fun probesMp4Length() {
+        val tiny = javaClass.classLoader!!.getResource("media/tiny.mp4")!!.readBytes()
+        assertEquals(1.0, Mp4Probe.tracks(tiny).durationSec, 0.05)
+        // Version 1 header: 64-bit times, 90 kHz clock, 2 h 5 min.
+        val mvhd1 = byteArrayOf(0, 0, 0, 120) + "mvhd".toByteArray() + byteArrayOf(1, 0, 0, 0) + ByteArray(16) +
+            java.nio.ByteBuffer.allocate(12).putInt(90_000).putLong(90_000L * 7500).array() + ByteArray(80)
+        assertEquals(7500.0, Mp4Probe.tracks(mvhd1).durationSec, 0.001)
+        assertEquals("2:05:00", Ui.length(7500.0))
+        assertEquals("0:42", Ui.length(42.3))
+        assertEquals(null, Ui.length(0.0))
+        assertEquals(null, Ui.length(null))
+    }
 }
 
 class DoodAndQualityTest {

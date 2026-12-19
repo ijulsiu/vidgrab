@@ -75,11 +75,16 @@ class QualityGroupTest {
         fun labels(): List<String> = (field.get(a) as List<*>).map { c ->
             c!!.javaClass.getDeclaredField("label").apply { isAccessible = true }.get(c) as String
         }
+        fun details(): List<String?> = (field.get(a) as List<*>).map { c ->
+            c!!.javaClass.getMethod("getDetailText").invoke(c) as String?
+        }
         val until = System.currentTimeMillis() + 10_000
-        while (System.currentTimeMillis() < until && labels().size < 3) {
+        while (System.currentTimeMillis() < until && (labels().size < 3 || details().any { it?.endsWith("0:20") != true })) {
             Thread.sleep(50)
             ShadowLooper.idleMainLooper(200, java.util.concurrent.TimeUnit.MILLISECONDS)
         }
         assertEquals(listOf(Ui.quality(1080), Ui.quality(480), "Sound only"), labels())
+        // Each quality shows its size and the video's length (two 10 s pieces); sound only shows the length.
+        assertEquals(listOf("~9.5 MB · 0:20", "~4.8 MB · 0:20", "0:20"), details())
     }
 }

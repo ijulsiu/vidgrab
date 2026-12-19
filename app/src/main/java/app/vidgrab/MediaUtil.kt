@@ -287,7 +287,11 @@ object MediaUtil {
 
 /** What an MP4 file contains, read from its first bytes. */
 object Mp4Probe {
-    data class Tracks(val video: Boolean, val audio: Boolean, val width: Int = 0, val height: Int = 0) {
+    data class Tracks(
+        val video: Boolean, val audio: Boolean, val width: Int = 0, val height: Int = 0,
+        /** The file's length from its movie header, or 0 when the index isn't in the first bytes. */
+        val durationSec: Double = 0.0,
+    ) {
         val known get() = video || audio
         val videoOnly get() = video && !audio
         val audioOnly get() = audio && !video
@@ -299,8 +303,24 @@ object Mp4Probe {
         var audio = false
         var width = 0
         var height = 0
+        var length = 0.0
         var i = 0
         while (i + 16 <= head.size) {
+            // Movie header: timescale and duration (32-bit in v0, 64-bit duration in v1).
+            if (length == 0.0 && head[i] == 'm'.code.toByte() && head[i + 1] == 'v'.code.toByte() &&
+                head[i + 2] == 'h'.code.toByte() && head[i + 3] == 'd'.code.toByte()
+            ) {
+                val v = i + 4
+                val v1 = head[v].toInt() == 1
+                val ts = v + if (v1) 20 else 12
+                if (ts + (if (v1) 12 else 8) <= head.size) {
+                    val scale = int32(head, ts).toLong() and 0xFFFFFFFFL
+                    val dur = if (v1) ((int32(head, ts + 4).toLong() and 0xFFFFFFFFL) shl 32) or (int32(head, ts + 8).toLong() and 0xFFFFFFFFL)
+                    else int32(head, ts + 4).toLong() and 0xFFFFFFFFL
+                    // All ones means "unknown"; fragmented files often say 0.
+                    if (scale > 0 && dur > 0 && dur != 0xFFFFFFFFL && dur != -1L) length = dur.toDouble() / scale
+                }
+            }
             // Track header: width/height (16.16 fixed point) sit 76 (v0) or 88 (v1) bytes after the version byte.
             if (head[i] == 't'.code.toByte() && head[i + 1] == 'k'.code.toByte() &&
                 head[i + 2] == 'h'.code.toByte() && head[i + 3] == 'd'.code.toByte()
@@ -323,7 +343,7 @@ object Mp4Probe {
             }
             i++
         }
-        return Tracks(video, audio, width, height)
+        return Tracks(video, audio, width, height, length)
     }
 
     private fun int32(b: ByteArray, o: Int): Int =

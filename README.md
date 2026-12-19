@@ -25,6 +25,11 @@ that play plain MP4 or HLS video in the browser.
 - **Settings** has the default quality, Wi-Fi only, captions, subtitles, file names, and **Show debug info** for
   reporting a site that doesn't work (no cookies or passwords in it).
 
+## What's in 4.3.1
+- **Video length on the Save panel**: each quality now shows the video's length beside its size, e.g. "~1.2 GB ·
+  24:31". Sound only shows the length too. The length comes from the stream's playlist (HLS), its manifest (DASH) or
+  the file's header (plain MP4). When a source doesn't say, only the size is shown. "All found" lists it as well.
+
 ## What's in 4.3
 - **Downloads play in other players**: videos that played in VidGrab but stalled in Google Photos, Google's video
   player and Telegram (they showed the length but never started) are now saved in a standard MP4. VidGrab's player

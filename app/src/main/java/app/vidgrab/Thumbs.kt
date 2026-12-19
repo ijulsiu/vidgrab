@@ -40,6 +40,9 @@ object Ui {
         return if (h > 0) "%d:%02d:%02d".format(h, m, sec) else "%d:%02d".format(m, sec)
     }
 
+    /** A length in seconds as "24:31"; null when unknown (or under a second). */
+    fun length(sec: Double?): String? = sec?.takeIf { it >= 1 && it.isFinite() }?.let { duration((it * 1000).toLong()) }
+
     /** "1080p" for a known height, else "Original". */
     fun quality(height: Int): String = if (height > 0) "${height}p" else "Original"
 
